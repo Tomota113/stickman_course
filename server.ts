@@ -22,6 +22,7 @@ interface ClientConnection {
 
 interface GameRoom {
   code: string;
+  matchType: 'race' | 'arena';
   trackId: TrackId;
   fillWithBots: boolean;
   status: 'waiting' | 'racing' | 'finished';
@@ -53,6 +54,7 @@ function generateClientId(): string {
 function serializeRoom(room: GameRoom): RoomStatePayload {
   return {
     code: room.code,
+    matchType: room.matchType,
     trackId: room.trackId,
     fillWithBots: room.fillWithBots,
     status: room.status,
@@ -123,6 +125,7 @@ async function startServer() {
       .filter((r) => r.status === 'waiting' && r.players.size < 4)
       .map((r) => ({
         code: r.code,
+        matchType: r.matchType,
         trackId: r.trackId,
         playerCount: r.players.size,
         maxPlayers: 4,
@@ -154,9 +157,11 @@ async function startServer() {
         removeClientFromRoom(client);
         const code = generateRoomCode();
         const cleanName = (msg.name || 'Stickman').trim().slice(0, 16) || 'Stickman';
+        const matchType = msg.matchType === 'arena' ? 'arena' : 'race';
         const room: GameRoom = {
           code,
-          trackId: msg.trackId || 'cahier',
+          matchType,
+          trackId: msg.trackId ?? (matchType === 'arena' ? 'arene_cahier' : 'cahier'),
           fillWithBots: true,
           status: 'waiting',
           hostId: clientId,
@@ -188,12 +193,12 @@ async function startServer() {
           return;
         }
         if (room.status === 'racing') {
-          sendMsg(ws, { type: 'room:error', message: 'Une course est déjà en cours dans ce salon.' });
+          sendMsg(ws, { type: 'room:error', message: 'Une partie est déjà en cours dans ce salon.' });
           return;
         }
 
         removeClientFromRoom(client);
-        const cleanName = (msg.name || 'Coureur').trim().slice(0, 16) || 'Coureur';
+        const cleanName = (msg.name || 'Combattant').trim().slice(0, 16) || 'Combattant';
         room.players.set(clientId, {
           id: clientId,
           name: cleanName,
@@ -218,6 +223,7 @@ async function startServer() {
 
       if (msg.type === 'room:config') {
         if (room.hostId === clientId) {
+          if (msg.matchType) room.matchType = msg.matchType;
           if (msg.trackId) room.trackId = msg.trackId;
           if (typeof msg.fillWithBots === 'boolean') room.fillWithBots = msg.fillWithBots;
         }
@@ -264,6 +270,7 @@ async function startServer() {
             vx: msg.vx,
             vy: msg.vy,
             stun: msg.stun,
+            damage: msg.damage,
             heavy: msg.heavy,
             callout: msg.callout,
           },

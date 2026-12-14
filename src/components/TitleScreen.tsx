@@ -1,14 +1,16 @@
 import { STICKMAN_APPEARANCES } from '../game/constants';
-import { TRACK_LIST } from '../game/tracks';
-import type { GameMode, TrackId } from '../game/types';
+import { ARENA_LIST, TRACK_LIST } from '../game/tracks';
+import type { GameMode, MatchType, TrackId } from '../game/types';
 import { StickmanAvatar, StickRushLogo } from './StickIcons';
 
 interface TitleScreenProps {
   mode: GameMode;
+  matchType: MatchType;
   trackId: TrackId;
   colorIndex: number;
   bestTime: number | null;
   onSelectMode: (mode: GameMode) => void;
+  onSelectMatchType: (matchType: MatchType) => void;
   onSelectTrack: (track: TrackId) => void;
   onSelectColor: (index: number) => void;
   onStart: () => void;
@@ -17,15 +19,20 @@ interface TitleScreenProps {
 
 export function TitleScreen({
   mode,
+  matchType,
   trackId,
   colorIndex,
   bestTime,
   onSelectMode,
+  onSelectMatchType,
   onSelectTrack,
   onSelectColor,
   onStart,
   onOpenLobby,
 }: TitleScreenProps) {
+  const stageList = matchType === 'arena' ? ARENA_LIST : TRACK_LIST;
+  const activeStage = stageList.find((t) => t.id === trackId) ?? stageList[0];
+
   const handlePrimaryAction = () => {
     if (mode === 'online') {
       onOpenLobby();
@@ -45,18 +52,50 @@ export function TitleScreen({
         }}
       />
 
-      <main className="relative z-10 pointer-events-auto max-w-[400px] w-full flex flex-col gap-5 mt-1 sm:mt-4">
+      <main className="relative z-10 pointer-events-auto max-w-[404px] w-full flex flex-col gap-3.5 sm:gap-4 mt-0.5 sm:mt-2">
         {/* Bespoke SVG Title Lockup */}
         <div>
-          <StickRushLogo className="w-[270px] sm:w-[320px] h-auto" />
-          <p className="mt-1.5 text-sm sm:text-[15px] font-medium text-[#57534E] leading-snug max-w-[36ch]">
-            Course parkour, coups de poing et pièges explosifs dans un cahier d&apos;animation vivant.
+          <StickRushLogo className="w-[250px] sm:w-[300px] h-auto" />
+          <p className="mt-1 text-sm font-medium text-[#57534E] leading-snug max-w-[38ch]">
+            {matchType === 'arena'
+              ? 'Bagarre en arène façon Stick Fight : combos, shurikens, bombes et éjections.'
+              : "Course parkour, coups de poing et pièges explosifs dans un cahier d'animation vivant."}
           </p>
         </div>
 
+        {/* Discipline Segmented Selector: Course vs Bagarre */}
+        <div className="flex flex-col gap-1">
+          <span className="text-xs font-bold tracking-wider text-[#57534E]">Discipline</span>
+          <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#EAE5DA] border-2 border-[#141418] rounded-md">
+            {(
+              [
+                { id: 'race', label: 'Course Parkour' },
+                { id: 'arena', label: 'Bagarre Arène' },
+              ] as const
+            ).map((opt) => {
+              const active = matchType === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-match-type={opt.id}
+                  onClick={() => onSelectMatchType(opt.id)}
+                  className={`py-2 px-2.5 text-xs sm:text-sm font-bold rounded whitespace-nowrap transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#E11D48] text-[#FAF7F0]'
+                      : 'text-[#141418] hover:bg-[#FAF7F0]/70'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Mode Segmented Selector */}
-        <div className="flex flex-col gap-1.5">
-          <span className="text-xs font-bold tracking-wider text-[#57534E]">Mode de jeu</span>
+        <div className="flex flex-col gap-1">
+          <span className="text-xs font-bold tracking-wider text-[#57534E]">Joueurs</span>
           <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#EAE5DA] border-2 border-[#141418] rounded-md">
             {(
               [
@@ -71,7 +110,7 @@ export function TitleScreen({
                   key={opt.id}
                   type="button"
                   onClick={() => onSelectMode(opt.id)}
-                  className={`py-2 px-2 text-xs sm:text-sm font-bold rounded whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`py-1.5 px-2 text-xs sm:text-sm font-bold rounded whitespace-nowrap transition-colors cursor-pointer ${
                     active
                       ? 'bg-[#141418] text-[#FAF7F0]'
                       : 'text-[#141418] hover:bg-[#FAF7F0]/70'
@@ -84,18 +123,20 @@ export function TitleScreen({
           </div>
         </div>
 
-        {/* Track Selector */}
+        {/* Stage / Track Selector */}
         <div className="flex flex-col gap-1.5">
           <div className="flex items-baseline justify-between">
-            <span className="text-xs font-bold tracking-wider text-[#57534E]">Parcours</span>
-            {bestTime !== null && (
+            <span className="text-xs font-bold tracking-wider text-[#57534E]">
+              {matchType === 'arena' ? 'Arène' : 'Parcours'}
+            </span>
+            {matchType === 'race' && bestTime !== null && (
               <span className="text-xs font-mono-num font-bold text-[#57534E]">
                 Record · {bestTime.toFixed(1)}s
               </span>
             )}
           </div>
           <div className="grid grid-cols-3 gap-2">
-            {TRACK_LIST.map((t) => {
+            {stageList.map((t) => {
               const active = trackId === t.id;
               return (
                 <button
@@ -113,9 +154,7 @@ export function TitleScreen({
               );
             })}
           </div>
-          <p className="text-xs font-medium text-[#57534E]">
-            {TRACK_LIST.find((t) => t.id === trackId)?.subtitle}
-          </p>
+          <p className="text-xs font-medium text-[#57534E]">{activeStage?.subtitle}</p>
         </div>
 
         {/* Stickman Fighter Picker */}
@@ -151,14 +190,18 @@ export function TitleScreen({
         </div>
 
         {/* Primary CTA */}
-        <div className="pt-1 flex items-center gap-3">
+        <div className="pt-0.5 flex items-center gap-3">
           <button
             type="button"
             data-start="true"
             onClick={handlePrimaryAction}
-            className="ink-btn bg-[#E11D48] hover:bg-[#BE123C] text-[#FAF7F0] font-display font-extrabold text-base sm:text-lg px-7 py-3.5 rounded-md whitespace-nowrap cursor-pointer"
+            className="ink-btn bg-[#E11D48] hover:bg-[#BE123C] text-[#FAF7F0] font-display font-extrabold text-base sm:text-lg px-7 py-3 rounded-md whitespace-nowrap cursor-pointer"
           >
-            {mode === 'online' ? 'Salon Multijoueur' : 'Lancer la Course'}
+            {mode === 'online'
+              ? 'Salon Multijoueur'
+              : matchType === 'arena'
+                ? 'Lancer la Bagarre'
+                : 'Lancer la Course'}
           </button>
         </div>
       </main>
@@ -167,8 +210,8 @@ export function TitleScreen({
       <footer className="relative z-10 pointer-events-none">
         <p className="text-xs sm:text-[13px] font-semibold text-[#141418]/80 ink-stroke-text whitespace-nowrap overflow-hidden text-ellipsis">
           {mode === 'local2p'
-            ? 'J1 : Q/D Courir · Z/Espace Saut · S Glisser · F Frapper · E Piège · Shift Dash   |   J2 : Flèches · K Frapper · L Piège'
-            : 'Q/D ou Flèches Courir · Espace Saut / Double Saut · S Glisser · F ou J Frapper · E Piège · Shift Dash · P Pause'}
+            ? 'J1 : Q/D Courir · Z/Espace Saut · S Glisser · F Frapper · E Arme/Piège · Shift Dash   |   J2 : Flèches · K Frapper · L Arme'
+            : 'Q/D ou Flèches Courir · Espace Saut / Double Saut · S Glisser · F ou J Frapper · E Arme/Piège · Shift Dash · P Pause'}
         </p>
       </footer>
     </div>

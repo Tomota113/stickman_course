@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, Users, X } from 'lucide-react';
 import { STICKMAN_APPEARANCES } from '../game/constants';
-import { TRACK_LIST } from '../game/tracks';
-import type { RoomStatePayload, TrackId } from '../game/types';
+import { ARENA_LIST, TRACK_LIST } from '../game/tracks';
+import type { MatchType, RoomStatePayload, TrackId } from '../game/types';
 import { StickmanAvatar } from './StickIcons';
+
+const ALL_STAGES = [...TRACK_LIST, ...ARENA_LIST];
 
 interface PublicRoomItem {
   code: string;
+  matchType: MatchType;
   trackId: TrackId;
   playerCount: number;
   maxPlayers: number;
@@ -19,13 +22,14 @@ interface OnlineLobbyModalProps {
   errorMessage: string | null;
   playerName: string;
   colorIndex: number;
+  matchType: MatchType;
   trackId: TrackId;
   onChangeName: (name: string) => void;
   onChangeColor: (idx: number) => void;
   onCreateRoom: () => void;
   onJoinRoom: (code: string) => void;
   onLeaveRoom: () => void;
-  onUpdateConfig: (cfg: { trackId?: TrackId; fillWithBots?: boolean; colorIndex?: number }) => void;
+  onUpdateConfig: (cfg: { matchType?: MatchType; trackId?: TrackId; fillWithBots?: boolean; colorIndex?: number }) => void;
   onToggleReady: (ready: boolean) => void;
   onStartOnlineRace: () => void;
   onClose: () => void;
@@ -217,7 +221,9 @@ export function OnlineLobbyModal({
                       <div className="flex items-center gap-2 text-xs font-bold">
                         <span className="font-mono-num text-sm">{r.code}</span>
                         <span aria-hidden="true">·</span>
-                        <span>{TRACK_LIST.find((t) => t.id === r.trackId)?.name ?? r.trackId}</span>
+                        <span>{r.matchType === 'arena' ? 'Bagarre' : 'Course'}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{ALL_STAGES.find((t) => t.id === r.trackId)?.name ?? r.trackId}</span>
                         <span aria-hidden="true">·</span>
                         <span className="font-mono-num">{r.playerCount}/{r.maxPlayers}</span>
                       </div>
@@ -302,11 +308,37 @@ export function OnlineLobbyModal({
               </div>
             </div>
 
-            {/* Host Track & Bot Options */}
+            {/* Host Match Type, Stage & Bot Options */}
             {isHost && (
               <div className="flex flex-col gap-2.5 border-t-2 border-[#141418]/15 pt-3">
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: 'race', label: 'Course Parkour', defaultTrack: 'cahier' },
+                      { id: 'arena', label: 'Bagarre Arène', defaultTrack: 'arene_cahier' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateConfig({
+                          matchType: opt.id,
+                          trackId: opt.defaultTrack,
+                        })
+                      }
+                      className={`px-2 py-1.5 text-xs font-bold rounded border-2 cursor-pointer ${
+                        room.matchType === opt.id
+                          ? 'bg-[#E11D48] text-[#FAF7F0] border-[#141418]'
+                          : 'bg-[#FAF7F0] text-[#141418] border-[#141418]/40'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
                 <div className="grid grid-cols-3 gap-1.5">
-                  {TRACK_LIST.map((t) => (
+                  {(room.matchType === 'arena' ? ARENA_LIST : TRACK_LIST).map((t) => (
                     <button
                       key={t.id}
                       type="button"
@@ -350,7 +382,7 @@ export function OnlineLobbyModal({
                   onClick={onStartOnlineRace}
                   className="ink-btn bg-[#E11D48] hover:bg-[#BE123C] text-[#FAF7F0] font-display font-extrabold text-sm px-6 py-2.5 rounded-md cursor-pointer"
                 >
-                  Démarrer la Course
+                  {room.matchType === 'arena' ? 'Démarrer la Bagarre' : 'Démarrer la Course'}
                 </button>
               ) : (
                 <button

@@ -1,6 +1,7 @@
 import type {
   ActiveTrap,
   ClientWSMessage,
+  MatchType,
   NetworkRacerSync,
   RoomStatePayload,
   ServerWSMessage,
@@ -21,6 +22,7 @@ export interface MultiplayerHandlers {
     vx: number;
     vy: number;
     stun: number;
+    damage: number;
     heavy: boolean;
     callout: string;
   }) => void;
@@ -133,8 +135,8 @@ export class MultiplayerClient {
     }
   }
 
-  public createRoom(name: string, colorIndex: number, trackId: TrackId): void {
-    this.send({ type: 'room:create', name, colorIndex, trackId });
+  public createRoom(name: string, colorIndex: number, matchType: MatchType, trackId: TrackId): void {
+    this.send({ type: 'room:create', name, colorIndex, matchType, trackId });
   }
 
   public joinRoom(code: string, name: string, colorIndex: number): void {
@@ -145,7 +147,7 @@ export class MultiplayerClient {
     this.send({ type: 'room:leave' });
   }
 
-  public updateConfig(cfg: { trackId?: TrackId; fillWithBots?: boolean; colorIndex?: number }): void {
+  public updateConfig(cfg: { matchType?: MatchType; trackId?: TrackId; fillWithBots?: boolean; colorIndex?: number }): void {
     this.send({ type: 'room:config', ...cfg });
   }
 
@@ -167,6 +169,7 @@ export class MultiplayerClient {
     vx: number;
     vy: number;
     stun: number;
+    damage: number;
     heavy: boolean;
     callout: string;
   }): void {

@@ -119,6 +119,20 @@ export function TrapIcon({ kind, className = 'w-7 h-7' }: { kind: TrapKind; clas
       </svg>
     );
   }
+  if (kind === 'shuriken') {
+    return (
+      <svg viewBox="0 0 28 28" className={className} aria-hidden="true">
+        <path
+          d="M14 2 L17.5 10.5 L26 14 L17.5 17.5 L14 26 L10.5 17.5 L2 14 L10.5 10.5 Z"
+          fill="#141418"
+          stroke="#141418"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
+        <circle cx="14" cy="14" r="3.2" fill="#E11D48" stroke="#FAF7F0" strokeWidth="1.2" />
+      </svg>
+    );
+  }
   return (
     <svg viewBox="0 0 28 28" className={className} aria-hidden="true">
       <ellipse cx="14" cy="18" rx="11" ry="5" fill="#141418" />

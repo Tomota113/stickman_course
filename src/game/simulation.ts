@@ -9,6 +9,7 @@ import type {
   GameMode,
   InputState,
   LobbyPlayer,
+  MatchType,
   NetworkRacerSync,
   Platform,
   RacerState,
@@ -43,6 +44,7 @@ export interface SimulationCallbacks {
     vx: number;
     vy: number;
     stun: number;
+    damage: number;
     heavy: boolean;
     callout: string;
   }) => void;
@@ -54,6 +56,7 @@ export interface SimulationCallbacks {
 
 export interface SimulationConfig {
   mode: GameMode;
+  matchType?: MatchType;
   trackId: TrackId;
   demoMode?: boolean;
   localPlayerId?: string;
@@ -92,6 +95,7 @@ function createRacer(opts: {
   aiArchetype: AIArchetype | null;
   x: number;
   y: number;
+  facing?: 1 | -1;
   startingTrap: TrapKind;
 }): RacerState {
   return {
@@ -107,7 +111,7 @@ function createRacer(opts: {
     y: opts.y,
     vx: 0,
     vy: 0,
-    facing: 1,
+    facing: opts.facing ?? 1,
 
     onGround: true,
     wallSlideDir: 0,
@@ -120,7 +124,7 @@ function createRacer(opts: {
 
     dashTimer: 0,
     dashCooldown: 0,
-    dashDirX: 1,
+    dashDirX: opts.facing ?? 1,
 
     attackKind: null,
     attackTimer: 0,
@@ -142,6 +146,14 @@ function createRacer(opts: {
     koTimer: 0,
     respawnX: opts.x,
     respawnY: opts.y,
+
+    hp: 100,
+    maxHp: 100,
+    stocks: 3,
+    eliminated: false,
+    kosScored: 0,
+    lastHitById: null,
+    lastHitTimer: 0,
 
     runCycle: 0,
     squashX: 1,
@@ -168,7 +180,20 @@ export function chooseAttackKind(racer: RacerState, input: InputState): AttackKi
   return 'spin_kick';
 }
 
-export function computeRankings(racers: RacerState[], trackLength: number): RacerState[] {
+export function computeRankings(
+  racers: RacerState[],
+  trackLength: number,
+  matchType: MatchType = 'race',
+): RacerState[] {
+  if (matchType === 'arena') {
+    return [...racers].sort((a, b) => {
+      if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
+      if (a.stocks !== b.stocks) return b.stocks - a.stocks;
+      if (a.kosScored !== b.kosScored) return b.kosScored - a.kosScored;
+      if (a.hp !== b.hp) return b.hp - a.hp;
+      return b.hitsLanded - a.hitsLanded;
+    });
+  }
   return [...racers].sort((a, b) => {
     if (a.finished && b.finished) {
       return (a.finishTime ?? 9999) - (b.finishTime ?? 9999);
@@ -183,6 +208,7 @@ export function computeRankings(racers: RacerState[], trackLength: number): Race
 
 export class GameSimulation {
   public readonly mode: GameMode;
+  public readonly matchType: MatchType;
   public readonly demoMode: boolean;
   public track: TrackDefinition;
   public racers: RacerState[] = [];
@@ -193,6 +219,7 @@ export class GameSimulation {
 
   public elapsedTime = 0;
   public raceTime = 0;
+  public arenaTimeLimit = 90;
   public countdownTimer = 2.6;
   public lastCountdownInt = 4;
   public raceStarted = false;
@@ -219,6 +246,7 @@ export class GameSimulation {
     this.demoMode = Boolean(config.demoMode);
     this.callbacks = config.callbacks ?? {};
     this.track = buildTrack(config.trackId);
+    this.matchType = config.matchType ?? (this.track.isArena ? 'arena' : 'race');
     this.particles = new ParticlePool();
 
     if (this.demoMode) {
@@ -227,18 +255,38 @@ export class GameSimulation {
     }
 
     this.setupRacers(config);
-    this.cameraX = this.track.spawnX + 180;
-    this.cameraY = this.track.spawnY - 40;
+    if (this.matchType === 'arena' && this.track.arenaBounds) {
+      this.cameraX = (this.track.arenaBounds.minX + this.track.arenaBounds.maxX) * 0.5;
+      this.cameraY = 290;
+      this.cameraZoom = 0.92;
+    } else {
+      this.cameraX = this.track.spawnX + 180;
+      this.cameraY = this.track.spawnY - 40;
+    }
+  }
+
+  private getSpawnPoint(slotIndex: number): { x: number; y: number; facing: 1 | -1 } {
+    if (this.matchType === 'arena' && this.track.arenaSpawns && this.track.arenaSpawns.length > 0) {
+      const sp = this.track.arenaSpawns[slotIndex % this.track.arenaSpawns.length];
+      const centerX = this.track.arenaBounds
+        ? (this.track.arenaBounds.minX + this.track.arenaBounds.maxX) * 0.5
+        : 550;
+      return { x: sp.x, y: sp.y, facing: sp.x < centerX ? 1 : -1 };
+    }
+    return {
+      x: this.track.spawnX + slotIndex * 36,
+      y: this.track.spawnY,
+      facing: 1,
+    };
   }
 
   private setupRacers(config: SimulationConfig): void {
-    const sx = this.track.spawnX;
-    const sy = this.track.spawnY;
 
     if (this.demoMode) {
       const botNames = ['Encre', 'Rouge', 'Cobalt', 'Émeraude'];
-      const archetypes: AIArchetype[] = ['sprinteur', 'bagarreur', 'piegeur', 'sprinteur'];
+      const archetypes: AIArchetype[] = ['sprinteur', 'bagarreur', 'piegeur', 'bagarreur'];
       for (let i = 0; i < 4; i++) {
+        const sp = this.getSpawnPoint(i);
         this.racers.push(
           createRacer({
             id: `demo_${i}`,
@@ -248,8 +296,9 @@ export class GameSimulation {
             isRemote: false,
             controlSlot: -1,
             aiArchetype: archetypes[i],
-            x: sx + i * 38,
-            y: sy,
+            x: sp.x,
+            y: sp.y,
+            facing: sp.facing,
             startingTrap: TRAP_POOL[i % TRAP_POOL.length],
           }),
         );
@@ -260,6 +309,7 @@ export class GameSimulation {
     if (this.mode === 'online' && config.onlinePlayers && config.onlinePlayers.length > 0) {
       config.onlinePlayers.forEach((p, idx) => {
         const isLocal = p.id === config.localPlayerId;
+        const sp = this.getSpawnPoint(idx);
         this.racers.push(
           createRacer({
             id: p.id,
@@ -269,8 +319,9 @@ export class GameSimulation {
             isRemote: !isLocal,
             controlSlot: isLocal ? 0 : -1,
             aiArchetype: null,
-            x: sx + idx * 34,
-            y: sy,
+            x: sp.x,
+            y: sp.y,
+            facing: sp.facing,
             startingTrap: TRAP_POOL[idx % TRAP_POOL.length],
           }),
         );
@@ -285,6 +336,7 @@ export class GameSimulation {
           let color = 0;
           while (usedColors.has(color) && color < 5) color++;
           usedColors.add(color);
+          const sp = this.getSpawnPoint(this.racers.length);
           this.racers.push(
             createRacer({
               id: `bot_${botIdx}`,
@@ -294,8 +346,9 @@ export class GameSimulation {
               isRemote: false,
               controlSlot: -1,
               aiArchetype: archetypes[botIdx % archetypes.length],
-              x: sx + this.racers.length * 34,
-              y: sy,
+              x: sp.x,
+              y: sp.y,
+              facing: sp.facing,
               startingTrap: TRAP_POOL[(botIdx + 1) % TRAP_POOL.length],
             }),
           );
@@ -308,6 +361,8 @@ export class GameSimulation {
     if (this.mode === 'local2p') {
       const p1Color = config.localColorIndex ?? 0;
       const p2Color = (p1Color + 1) % 5;
+      const sp0 = this.getSpawnPoint(0);
+      const sp1 = this.getSpawnPoint(1);
       this.racers.push(
         createRacer({
           id: 'p1',
@@ -317,9 +372,10 @@ export class GameSimulation {
           isRemote: false,
           controlSlot: 0,
           aiArchetype: null,
-          x: sx,
-          y: sy,
-          startingTrap: 'bomb',
+          x: sp0.x,
+          y: sp0.y,
+          facing: sp0.facing,
+          startingTrap: this.matchType === 'arena' ? 'shuriken' : 'bomb',
         }),
       );
       this.racers.push(
@@ -331,14 +387,16 @@ export class GameSimulation {
           isRemote: false,
           controlSlot: 1,
           aiArchetype: null,
-          x: sx + 36,
-          y: sy,
-          startingTrap: 'bear_trap',
+          x: sp1.x,
+          y: sp1.y,
+          facing: sp1.facing,
+          startingTrap: this.matchType === 'arena' ? 'bomb' : 'bear_trap',
         }),
       );
-      const botArchetypes: AIArchetype[] = ['sprinteur', 'bagarreur'];
+      const botArchetypes: AIArchetype[] = ['bagarreur', 'piegeur'];
       const botNames = ['Cobalt IA', 'Émeraude IA'];
       for (let i = 0; i < 2; i++) {
+        const sp = this.getSpawnPoint(i + 2);
         this.racers.push(
           createRacer({
             id: `bot_${i}`,
@@ -348,8 +406,9 @@ export class GameSimulation {
             isRemote: false,
             controlSlot: -1,
             aiArchetype: botArchetypes[i],
-            x: sx + (i + 2) * 36,
-            y: sy,
+            x: sp.x,
+            y: sp.y,
+            facing: sp.facing,
             startingTrap: TRAP_POOL[(i + 2) % TRAP_POOL.length],
           }),
         );
@@ -359,6 +418,7 @@ export class GameSimulation {
 
     // Default Solo vs 3 distinct AI archetypes
     const playerColor = config.localColorIndex ?? 0;
+    const sp0 = this.getSpawnPoint(0);
     this.racers.push(
       createRacer({
         id: config.localPlayerId || 'p1',
@@ -368,19 +428,21 @@ export class GameSimulation {
         isRemote: false,
         controlSlot: 0,
         aiArchetype: null,
-        x: sx,
-        y: sy,
-        startingTrap: 'bomb',
+        x: sp0.x,
+        y: sp0.y,
+        facing: sp0.facing,
+        startingTrap: this.matchType === 'arena' ? 'shuriken' : 'bomb',
       }),
     );
 
     const aiRoster: Array<{ name: string; archetype: AIArchetype; trap: TrapKind }> = [
-      { name: 'Éclair', archetype: 'sprinteur', trap: 'spring' },
-      { name: 'Cogneur', archetype: 'bagarreur', trap: 'bear_trap' },
-      { name: 'Finaud', archetype: 'piegeur', trap: 'ink_slick' },
+      { name: 'Éclair', archetype: 'sprinteur', trap: this.matchType === 'arena' ? 'shuriken' : 'spring' },
+      { name: 'Cogneur', archetype: 'bagarreur', trap: 'bomb' },
+      { name: 'Finaud', archetype: 'piegeur', trap: 'bear_trap' },
     ];
 
     aiRoster.forEach((bot, i) => {
+      const sp = this.getSpawnPoint(i + 1);
       this.racers.push(
         createRacer({
           id: `bot_${i}`,
@@ -390,8 +452,9 @@ export class GameSimulation {
           isRemote: false,
           controlSlot: -1,
           aiArchetype: bot.archetype,
-          x: sx + (i + 1) * 36,
-          y: sy,
+          x: sp.x,
+          y: sp.y,
+          facing: sp.facing,
           startingTrap: bot.trap,
         }),
       );
@@ -412,12 +475,13 @@ export class GameSimulation {
     vx: number;
     vy: number;
     stun: number;
+    damage: number;
     heavy: boolean;
     callout: string;
   }): void {
     const target = this.racers.find((r) => r.id === payload.targetId);
     const attacker = this.racers.find((r) => r.id === payload.attackerId);
-    if (!target || target.invulnTimer > 0) return;
+    if (!target || target.invulnTimer > 0 || target.eliminated) return;
 
     target.vx = payload.vx;
     target.vy = payload.vy;
@@ -425,7 +489,16 @@ export class GameSimulation {
     target.hitFlashTimer = 0.08;
     target.onGround = false;
     target.attackKind = null;
+    target.lastHitById = payload.attackerId;
+    target.lastHitTimer = 4.0;
     if (attacker) attacker.hitsLanded += 1;
+
+    if (this.matchType === 'arena') {
+      target.hp = Math.max(0, target.hp - (payload.damage || 16));
+      if (target.hp <= 0) {
+        this.triggerKO(target, 'K.O.!');
+      }
+    }
 
     this.triggerImpactJuice(target.x, target.y - 30, payload.heavy, payload.callout, '#E11D48');
   }
@@ -471,6 +544,10 @@ export class GameSimulation {
       slipTimer: me.slipTimer,
       rootTimer: me.rootTimer,
       koTimer: me.koTimer,
+      hp: me.hp,
+      stocks: me.stocks,
+      eliminated: me.eliminated,
+      kosScored: me.kosScored,
       heldTrap: me.heldTrap,
       runCycle: me.runCycle,
       finished: me.finished,
@@ -508,7 +585,12 @@ export class GameSimulation {
         this.raceStarted = true;
         this.countdownTimer = 0;
         this.callbacks.onSound?.('go');
-        this.spawnCallout('GO!!', this.track.spawnX + 120, this.track.spawnY - 90, '#E11D48', 1.45);
+        const goX =
+          this.matchType === 'arena' && this.track.arenaBounds
+            ? (this.track.arenaBounds.minX + this.track.arenaBounds.maxX) * 0.5
+            : this.track.spawnX + 120;
+        const goY = this.matchType === 'arena' ? 220 : this.track.spawnY - 90;
+        this.spawnCallout(this.matchType === 'arena' ? 'BAGARRE!!' : 'GO!!', goX, goY, '#E11D48', 1.45);
       }
       this.updatePlatforms(dt);
       for (const r of this.racers) {
@@ -527,6 +609,8 @@ export class GameSimulation {
 
     // Step each racer
     for (const racer of this.racers) {
+      if (racer.eliminated && racer.koTimer <= 0) continue;
+
       if (racer.isRemote) {
         this.interpolateRemoteRacer(racer, dt);
         this.updateScarf(racer, dt);
@@ -551,47 +635,80 @@ export class GameSimulation {
     this.updateTraps(dt);
 
     // Update rankings
-    const ordered = computeRankings(this.racers, this.track.length);
+    const ordered = computeRankings(this.racers, this.track.length, this.matchType);
     ordered.forEach((r, idx) => {
       r.rank = idx + 1;
     });
 
-    // Demo loop resets smoothly when leader nears the finish line
+    // Demo loop resets smoothly
     if (this.demoMode) {
-      const leader = ordered[0];
-      if (leader && leader.x > this.track.length - 180) {
-        for (let i = 0; i < this.racers.length; i++) {
-          const r = this.racers[i];
-          r.x = this.track.spawnX + i * 38;
-          r.y = this.track.spawnY;
-          r.vx = 0;
-          r.vy = 0;
-          r.finished = false;
-          r.finishTime = null;
-          r.scarf = createScarfNodes(r.x, r.y);
+      if (this.matchType === 'arena') {
+        const alive = this.racers.filter((r) => !r.eliminated);
+        if (alive.length <= 1) {
+          for (let i = 0; i < this.racers.length; i++) {
+            const r = this.racers[i];
+            const sp = this.getSpawnPoint(i);
+            r.x = sp.x;
+            r.y = sp.y;
+            r.vx = 0;
+            r.vy = 0;
+            r.facing = sp.facing;
+            r.hp = r.maxHp;
+            r.stocks = 3;
+            r.eliminated = false;
+            r.koTimer = 0;
+            r.scarf = createScarfNodes(r.x, r.y);
+          }
+          this.traps = [];
         }
-        this.traps = [];
+      } else {
+        const leader = ordered[0];
+        if (leader && leader.x > this.track.length - 180) {
+          for (let i = 0; i < this.racers.length; i++) {
+            const r = this.racers[i];
+            const sp = this.getSpawnPoint(i);
+            r.x = sp.x;
+            r.y = sp.y;
+            r.vx = 0;
+            r.vy = 0;
+            r.finished = false;
+            r.finishTime = null;
+            r.scarf = createScarfNodes(r.x, r.y);
+          }
+          this.traps = [];
+        }
       }
       this.updateCamera(dt);
       return;
     }
 
-    // Check race end condition
+    // Check end condition
     if (!this.raceEnded) {
-      const humans = this.racers.filter((r) => r.isHuman && !r.isRemote);
-      const allLocalHumansFinished = humans.length > 0 && humans.every((h) => h.finished);
-      const anyFinished = this.racers.some((r) => r.finished);
-
-      if (allLocalHumansFinished) {
-        this.finishGraceTimer += dt;
-        if (this.finishGraceTimer >= 0.65) {
-          this.finalizeRace();
+      if (this.matchType === 'arena') {
+        const alive = this.racers.filter((r) => !r.eliminated);
+        const timeUp = this.raceTime >= this.arenaTimeLimit;
+        if (alive.length <= 1 || timeUp) {
+          this.finishGraceTimer += dt;
+          if (this.finishGraceTimer >= 0.7 || timeUp) {
+            this.finalizeRace();
+          }
         }
-      } else if (anyFinished) {
-        // Give trailing humans 8 seconds after a bot/rival finishes before closing
-        this.finishGraceTimer += dt;
-        if (this.finishGraceTimer >= 8.0) {
-          this.finalizeRace();
+      } else {
+        const humans = this.racers.filter((r) => r.isHuman && !r.isRemote);
+        const allLocalHumansFinished = humans.length > 0 && humans.every((h) => h.finished);
+        const anyFinished = this.racers.some((r) => r.finished);
+
+        if (allLocalHumansFinished) {
+          this.finishGraceTimer += dt;
+          if (this.finishGraceTimer >= 0.65) {
+            this.finalizeRace();
+          }
+        } else if (anyFinished) {
+          // Give trailing humans 8 seconds after a bot/rival finishes before closing
+          this.finishGraceTimer += dt;
+          if (this.finishGraceTimer >= 8.0) {
+            this.finalizeRace();
+          }
         }
       }
     }
@@ -602,13 +719,14 @@ export class GameSimulation {
   private finalizeRace(): void {
     if (this.raceEnded) return;
     this.raceEnded = true;
-    const ordered = computeRankings(this.racers, this.track.length);
+    const ordered = computeRankings(this.racers, this.track.length, this.matchType);
     ordered.forEach((r, i) => {
       r.rank = i + 1;
     });
     const summary: RaceSummary = {
       trackId: this.track.id,
       mode: this.mode,
+      matchType: this.matchType,
       duration: this.raceTime,
       winnerId: ordered[0]?.id ?? '',
       rankings: ordered.map((r) => ({
@@ -621,6 +739,8 @@ export class GameSimulation {
         progress: Math.min(1, Math.max(0, r.x / this.track.length)),
         hitsLanded: r.hitsLanded,
         trapsHit: r.trapsHit,
+        kosScored: r.kosScored,
+        stocks: r.stocks,
       })),
       isNewRecord: false,
       bestTime: null,
@@ -648,11 +768,11 @@ export class GameSimulation {
         continue;
       }
       for (const r of this.racers) {
-        if (r.koTimer > 0) continue;
+        if (r.koTimer > 0 || r.eliminated) continue;
         const dx = r.x - c.x;
         const dy = r.y - 28 - c.y;
         if (dx * dx + dy * dy < 34 * 34) {
-          c.respawnTimer = 6.5;
+          c.respawnTimer = this.matchType === 'arena' ? 4.5 : 6.5;
           const nextTrap = TRAP_POOL[Math.floor((this.elapsedTime * 17 + r.x) % TRAP_POOL.length)];
           r.heldTrap = nextTrap;
           r.trapRegenTimer = 0;
@@ -685,6 +805,10 @@ export class GameSimulation {
     racer.slipTimer = target.slipTimer;
     racer.rootTimer = target.rootTimer;
     racer.koTimer = target.koTimer;
+    racer.hp = target.hp;
+    racer.stocks = target.stocks;
+    racer.eliminated = target.eliminated;
+    racer.kosScored = target.kosScored;
     racer.heldTrap = target.heldTrap;
     racer.runCycle = target.runCycle;
     racer.finished = target.finished;
@@ -707,6 +831,8 @@ export class GameSimulation {
     r.stunTimer = Math.max(0, r.stunTimer - dt);
     r.slipTimer = Math.max(0, r.slipTimer - dt);
     r.rootTimer = Math.max(0, r.rootTimer - dt);
+    r.lastHitTimer = Math.max(0, r.lastHitTimer - dt);
+    if (r.lastHitTimer <= 0) r.lastHitById = null;
 
     // Damp squash and stretch back toward 1
     r.squashX += (1 - r.squashX) * Math.min(1, dt * 14);
@@ -719,9 +845,10 @@ export class GameSimulation {
     }
 
     // Regenerate a trap slowly if player has none
-    if (!r.heldTrap && !r.finished) {
+    if (!r.heldTrap && !r.finished && !r.eliminated) {
       r.trapRegenTimer += dt;
-      if (r.trapRegenTimer >= PHYSICS.TRAP_REGEN_TIME) {
+      const regenTarget = this.matchType === 'arena' ? PHYSICS.TRAP_REGEN_TIME * 0.72 : PHYSICS.TRAP_REGEN_TIME;
+      if (r.trapRegenTimer >= regenTarget) {
         r.trapRegenTimer = 0;
         r.heldTrap = TRAP_POOL[Math.floor((this.elapsedTime * 11 + r.colorIndex) % TRAP_POOL.length)];
       }
@@ -735,15 +862,26 @@ export class GameSimulation {
       r.y += r.vy * dt;
       r.spinAngle += dt * 14;
       if (r.koTimer <= 0) {
-        r.x = r.respawnX;
-        r.y = r.respawnY;
+        if (this.matchType === 'arena' && r.eliminated) {
+          r.koTimer = 0;
+          return;
+        }
+        if (this.matchType === 'arena' && this.track.arenaSpawns && this.track.arenaSpawns.length > 0) {
+          const sp = this.track.arenaSpawns[Math.floor((this.elapsedTime * 7 + r.colorIndex) % this.track.arenaSpawns.length)];
+          r.x = sp.x;
+          r.y = sp.y - 36;
+          r.hp = r.maxHp;
+        } else {
+          r.x = r.respawnX;
+          r.y = r.respawnY;
+        }
         r.vx = 0;
         r.vy = -120;
         r.stunTimer = 0;
         r.slipTimer = 0;
         r.rootTimer = 0;
         r.spinAngle = 0;
-        r.invulnTimer = 1.25;
+        r.invulnTimer = this.matchType === 'arena' ? 1.6 : 1.25;
         this.particles.emitDust(r.x, r.y, 8, 0);
       }
       return;
@@ -971,21 +1109,30 @@ export class GameSimulation {
       r.runCycle += Math.abs(r.vx) * dt * 0.042;
     }
 
-    // Update checkpoints
-    for (const cp of this.track.checkpoints) {
-      if (r.x >= cp.x && cp.x > r.respawnX) {
-        r.respawnX = cp.x;
-        r.respawnY = cp.y;
+    // Update checkpoints (race mode)
+    if (this.matchType === 'race') {
+      for (const cp of this.track.checkpoints) {
+        if (r.x >= cp.x && cp.x > r.respawnX) {
+          r.respawnX = cp.x;
+          r.respawnY = cp.y;
+        }
       }
     }
 
-    // Pit KO check
-    if (r.y > this.track.deathY) {
+    // Pit / Ring-out KO check
+    const bounds = this.track.arenaBounds;
+    if (
+      this.matchType === 'arena' &&
+      bounds &&
+      (r.x < bounds.minX - 160 || r.x > bounds.maxX + 160 || r.y > this.track.deathY)
+    ) {
+      this.triggerKO(r, 'ÉJECTÉ!');
+    } else if (r.y > this.track.deathY) {
       this.triggerKO(r, 'CHUTE!');
     }
 
-    // Finish line check
-    if (!r.finished && r.x >= this.track.length) {
+    // Finish line check (race mode only)
+    if (this.matchType === 'race' && !r.finished && r.x >= this.track.length) {
       r.finished = true;
       r.finishTime = this.raceTime;
       this.spawnCallout('ARRIVÉE!', r.x, r.y - 78, '#059669', 1.3);
@@ -1089,7 +1236,7 @@ export class GameSimulation {
 
   private resolveCombatHits(): void {
     for (const attacker of this.racers) {
-      if (!attacker.attackKind || attacker.koTimer > 0 || attacker.isRemote) continue;
+      if (!attacker.attackKind || attacker.koTimer > 0 || attacker.eliminated || attacker.isRemote) continue;
       const spec = ATTACK_SPECS[attacker.attackKind];
       const elapsed = attacker.attackDuration - attacker.attackTimer;
       if (elapsed < spec.activeStart || elapsed > spec.activeEnd) continue;
@@ -1098,7 +1245,7 @@ export class GameSimulation {
       const hitCenterY = attacker.y - 30;
 
       for (const target of this.racers) {
-        if (target.id === attacker.id || target.koTimer > 0 || target.invulnTimer > 0) continue;
+        if (target.id === attacker.id || target.koTimer > 0 || target.eliminated || target.invulnTimer > 0) continue;
         if (attacker.attackHitIds.includes(target.id)) continue;
 
         const dx = Math.abs(target.x - hitCenterX);
@@ -1107,8 +1254,13 @@ export class GameSimulation {
           attacker.attackHitIds.push(target.id);
           attacker.hitsLanded += 1;
 
-          const knockVx = attacker.facing * spec.knockX;
-          const knockVy = spec.knockY;
+          // Stick Fight style knockback scales up as HP drops in Arena mode!
+          const kbScale =
+            this.matchType === 'arena'
+              ? 1 + (1 - Math.max(0, target.hp - spec.damage) / target.maxHp) * 0.68
+              : 1;
+          const knockVx = attacker.facing * spec.knockX * kbScale;
+          const knockVy = spec.knockY * (this.matchType === 'arena' ? 1.08 : 1);
 
           if (!target.isRemote) {
             target.vx = knockVx;
@@ -1120,6 +1272,15 @@ export class GameSimulation {
             target.sliding = false;
             target.squashX = 0.72;
             target.squashY = 1.3;
+            target.lastHitById = attacker.id;
+            target.lastHitTimer = 4.0;
+
+            if (this.matchType === 'arena') {
+              target.hp = Math.max(0, target.hp - spec.damage);
+              if (target.hp <= 0) {
+                this.triggerKO(target, 'K.O.!');
+              }
+            }
           }
 
           const impactX = (attacker.x + target.x) * 0.5;
@@ -1134,6 +1295,7 @@ export class GameSimulation {
               vx: knockVx,
               vy: knockVy,
               stun: spec.stun,
+              damage: spec.damage,
               heavy: spec.heavy,
               callout: spec.callout,
             });
@@ -1150,7 +1312,13 @@ export class GameSimulation {
     let x = owner.x - owner.facing * 24;
     let y = owner.y - 6;
 
-    if (kind === 'bomb') {
+    if (kind === 'shuriken') {
+      // High-velocity flat ink shuriken straight ahead!
+      x = owner.x + owner.facing * 22;
+      y = owner.y - 32;
+      vx = owner.facing * 760;
+      vy = 0;
+    } else if (kind === 'bomb') {
       // Throw bomb forward in a snappy parabolic arc!
       x = owner.x + owner.facing * 20;
       y = owner.y - 34;
@@ -1178,16 +1346,16 @@ export class GameSimulation {
       vx,
       vy,
       grounded: false,
-      armTimer: kind === 'bomb' ? 0.15 : 0.28,
+      armTimer: kind === 'shuriken' ? 0.03 : kind === 'bomb' ? 0.15 : 0.28,
       fuseTimer: kind === 'bomb' ? 1.05 : 0,
-      lifeTimer: kind === 'bomb' ? 2.5 : 14,
+      lifeTimer: kind === 'shuriken' ? 1.4 : kind === 'bomb' ? 2.5 : 14,
       triggered: false,
       triggerAnim: 0,
     };
 
     this.traps.push(trap);
     if (owner.isHuman && !owner.isRemote) {
-      this.callbacks.onSound?.('trap_place');
+      this.callbacks.onSound?.(kind === 'shuriken' ? 'swing' : 'trap_place');
       if (this.mode === 'online' && owner.controlSlot === 0) {
         this.callbacks.onNetworkTrapSpawn?.(trap);
       }
@@ -1215,7 +1383,23 @@ export class GameSimulation {
       }
 
       // Physics for thrown traps
-      if (!t.grounded) {
+      if (t.kind === 'shuriken') {
+        t.x += t.vx * dt;
+        // Stop shuriken if it hits a solid wall
+        let hitWall = false;
+        for (const p of this.track.platforms) {
+          if (p.kind !== 'solid' && p.kind !== 'wall') continue;
+          if (t.x >= p.x && t.x <= p.x + p.w && t.y >= p.y && t.y <= p.y + p.h) {
+            hitWall = true;
+            break;
+          }
+        }
+        if (hitWall) {
+          this.particles.emitDust(t.x, t.y, 4, -Math.sign(t.vx));
+          this.traps.splice(i, 1);
+          continue;
+        }
+      } else if (!t.grounded) {
         t.vy += PHYSICS.GRAVITY * 0.78 * dt;
         const prevY = t.y;
         t.x += t.vx * dt;
@@ -1249,14 +1433,14 @@ export class GameSimulation {
       // Racer collision with armed traps
       if (t.armTimer > 0) continue;
       for (const r of this.racers) {
-        if (r.koTimer > 0 || r.invulnTimer > 0) continue;
-        // Owner doesn't immediately step on own bear trap or ink slick
-        if (r.id === t.ownerId && (t.kind === 'bear_trap' || t.kind === 'ink_slick')) continue;
+        if (r.koTimer > 0 || r.eliminated || r.invulnTimer > 0) continue;
+        // Owner doesn't immediately step on own bear trap, ink slick, or shuriken
+        if (r.id === t.ownerId && (t.kind === 'bear_trap' || t.kind === 'ink_slick' || t.kind === 'shuriken')) continue;
 
-        const hitDist = t.kind === 'bomb' ? 30 : 28;
+        const hitDist = t.kind === 'bomb' ? 30 : t.kind === 'shuriken' ? 24 : 28;
         const dx = Math.abs(r.x - t.x);
-        const dy = Math.abs(r.y - 16 - t.y);
-        if (dx < hitDist && dy < 28) {
+        const dy = Math.abs(r.y - (t.kind === 'shuriken' ? 28 : 16) - t.y);
+        if (dx < hitDist && dy < 30) {
           this.resolveTrapEffect(t, r, true);
           break;
         }
@@ -1276,7 +1460,7 @@ export class GameSimulation {
       this.triggerImpactJuice(trap.x, trap.y - 12, true, 'BOUM!', '#EA580C');
       this.callbacks.onSound?.('explosion');
       for (const r of this.racers) {
-        if (r.koTimer > 0 || r.invulnTimer > 0 || r.isRemote) continue;
+        if (r.koTimer > 0 || r.eliminated || r.invulnTimer > 0 || r.isRemote) continue;
         const dx = r.x - trap.x;
         const dy = r.y - 26 - trap.y;
         const dist = Math.hypot(dx, dy);
@@ -1287,13 +1471,37 @@ export class GameSimulation {
           r.stunTimer = 0.72;
           r.hitFlashTimer = 0.1;
           r.onGround = false;
-          if (owner && owner.id !== r.id) owner.trapsHit += 1;
+          if (owner && owner.id !== r.id) {
+            owner.trapsHit += 1;
+            r.lastHitById = owner.id;
+            r.lastHitTimer = 4.0;
+          }
+          if (this.matchType === 'arena') {
+            r.hp = Math.max(0, r.hp - 28);
+            if (r.hp <= 0) this.triggerKO(r, 'K.O.!');
+          }
         }
       }
     } else if (victim) {
-      if (owner && owner.id !== victim.id) owner.trapsHit += 1;
+      if (owner && owner.id !== victim.id) {
+        owner.trapsHit += 1;
+        victim.lastHitById = owner.id;
+        victim.lastHitTimer = 4.0;
+      }
 
-      if (trap.kind === 'bear_trap') {
+      if (trap.kind === 'shuriken') {
+        const dir = Math.sign(trap.vx) || 1;
+        victim.vx = dir * 420;
+        victim.vy = -240;
+        victim.stunTimer = 0.34;
+        victim.hitFlashTimer = 0.08;
+        victim.onGround = false;
+        this.triggerImpactJuice(trap.x, trap.y, false, 'ZING!', '#E11D48');
+        if (this.matchType === 'arena') {
+          victim.hp = Math.max(0, victim.hp - 18);
+          if (victim.hp <= 0) this.triggerKO(victim, 'K.O.!');
+        }
+      } else if (trap.kind === 'bear_trap') {
         victim.vx = 0;
         victim.rootTimer = 1.2;
         victim.hitFlashTimer = 0.08;
@@ -1301,6 +1509,10 @@ export class GameSimulation {
         this.spawnCallout('CRAC!', trap.x, trap.y - 54, '#B91C1C', 1.2);
         this.callbacks.onSound?.('snap');
         this.trauma = Math.min(1, this.trauma + 0.35);
+        if (this.matchType === 'arena') {
+          victim.hp = Math.max(0, victim.hp - 16);
+          if (victim.hp <= 0) this.triggerKO(victim, 'K.O.!');
+        }
       } else if (trap.kind === 'spring') {
         victim.vy = -790;
         victim.vx = -victim.facing * 260;
@@ -1327,15 +1539,31 @@ export class GameSimulation {
   }
 
   private triggerKO(r: RacerState, label: string): void {
-    if (r.koTimer > 0) return;
-    r.koTimer = 0.48;
+    if (r.koTimer > 0 || r.eliminated) return;
+    r.koTimer = 0.55;
     r.kosTaken += 1;
     r.vx = -r.facing * 180;
     r.vy = -420;
     r.attackKind = null;
+
+    if (this.matchType === 'arena') {
+      if (r.lastHitById && r.lastHitTimer > 0 && r.lastHitById !== r.id) {
+        const killer = this.racers.find((k) => k.id === r.lastHitById);
+        if (killer) killer.kosScored += 1;
+      }
+      r.stocks = Math.max(0, r.stocks - 1);
+      if (r.stocks <= 0) {
+        r.eliminated = true;
+      }
+      this.impactFlashTimer = 0.06;
+      this.impactFocusX = r.x;
+      this.impactFocusY = Math.min(r.y - 24, this.track.deathY - 60);
+      this.hitstopTimer = 0.05;
+    }
+
     this.particles.emitInkSplash(r.x, Math.min(r.y, this.track.deathY - 40), STICKMAN_APPEARANCES[r.colorIndex].bodyColor);
-    this.spawnCallout(label, r.x, Math.min(r.y - 40, this.track.deathY - 90), '#E11D48', 1.25);
-    this.trauma = Math.min(1, this.trauma + 0.4);
+    this.spawnCallout(label, r.x, Math.min(r.y - 40, this.track.deathY - 90), '#E11D48', 1.35);
+    this.trauma = Math.min(1, this.trauma + 0.5);
     if (r.isHuman && !r.isRemote) {
       this.callbacks.onSound?.('hit_heavy');
     }
@@ -1426,6 +1654,10 @@ export class GameSimulation {
   }
 
   public computeAIInput(r: RacerState): InputState {
+    if (this.matchType === 'arena') {
+      return this.computeArenaAIInput(r);
+    }
+
     const input = createEmptyInput();
     input.right = true;
     input.jumpHeld = true;
@@ -1519,7 +1751,12 @@ export class GameSimulation {
           input.dashPressed = true;
         }
       }
-      if (r.heldTrap === 'bomb' && nearestRival && nearestRival.x > r.x + 80 && nearestRival.x < r.x + 280) {
+      if (
+        (r.heldTrap === 'bomb' || r.heldTrap === 'shuriken') &&
+        nearestRival &&
+        nearestRival.x > r.x + 80 &&
+        nearestRival.x < r.x + 320
+      ) {
         input.trapPressed = true;
       }
     } else {
@@ -1530,9 +1767,13 @@ export class GameSimulation {
         }
       }
       if (r.heldTrap && nearestRival) {
-        if (r.heldTrap === 'bomb' && nearestRival.x > r.x + 60 && nearestRival.x < r.x + 320) {
+        if (
+          (r.heldTrap === 'bomb' || r.heldTrap === 'shuriken') &&
+          nearestRival.x > r.x + 60 &&
+          nearestRival.x < r.x + 340
+        ) {
           input.trapPressed = true;
-        } else if (r.heldTrap !== 'bomb' && nearestRival.x < r.x + 20 && r.x - nearestRival.x < 170) {
+        } else if (r.heldTrap !== 'bomb' && r.heldTrap !== 'shuriken' && nearestRival.x < r.x + 20 && r.x - nearestRival.x < 170) {
           input.trapPressed = true;
         }
       }
@@ -1544,13 +1785,163 @@ export class GameSimulation {
     return input;
   }
 
+  private computeArenaAIInput(r: RacerState): InputState {
+    const input = createEmptyInput();
+    input.jumpHeld = true;
+
+    const bounds = this.track.arenaBounds ?? { minX: 40, maxX: 1060, minY: 40, maxY: 660 };
+    const centerX = (bounds.minX + bounds.maxX) * 0.5;
+
+    // 1. Urgent ring-out / fall recovery back toward arena center
+    if (r.x < bounds.minX + 115) {
+      input.right = true;
+      if (r.onGround || (r.vy > 80 && r.jumpsRemaining > 0)) input.jumpPressed = true;
+      if (!r.onGround && r.dashCooldown <= 0 && r.x < bounds.minX + 40) input.dashPressed = true;
+      return input;
+    }
+    if (r.x > bounds.maxX - 115) {
+      input.left = true;
+      if (r.onGround || (r.vy > 80 && r.jumpsRemaining > 0)) input.jumpPressed = true;
+      if (!r.onGround && r.dashCooldown <= 0 && r.x > bounds.maxX - 40) input.dashPressed = true;
+      return input;
+    }
+    if (!r.onGround && r.y > 455 && r.vy > 40) {
+      if (r.x < centerX) input.right = true;
+      else input.left = true;
+      if (r.jumpsRemaining > 0) input.jumpPressed = true;
+      return input;
+    }
+
+    // 2. Pick closest live opponent (or nearest active crate if piegeur without trap)
+    let nearestRival: RacerState | null = null;
+    let nearestDist = Infinity;
+    for (const other of this.racers) {
+      if (other.id === r.id || other.koTimer > 0 || other.eliminated) continue;
+      const d = Math.hypot(other.x - r.x, other.y - r.y);
+      if (d < nearestDist) {
+        nearestDist = d;
+        nearestRival = other;
+      }
+    }
+
+    let targetX = centerX;
+    let targetY = 380;
+
+    if (r.aiArchetype === 'piegeur' && !r.heldTrap) {
+      let bestCrateDist = Infinity;
+      for (const c of this.track.crates) {
+        if (c.respawnTimer > 0) continue;
+        const d = Math.hypot(c.x - r.x, c.y - r.y);
+        if (d < bestCrateDist) {
+          bestCrateDist = d;
+          targetX = c.x;
+          targetY = c.y;
+        }
+      }
+    } else if (nearestRival) {
+      targetX = nearestRival.x;
+      targetY = nearestRival.y;
+    }
+
+    // Horizontal pursuit
+    const dx = targetX - r.x;
+    const dy = targetY - r.y;
+    if (dx > 28) {
+      input.right = true;
+    } else if (dx < -28) {
+      input.left = true;
+    }
+
+    // Check ground ahead in chosen direction to hop over central gaps
+    const moveDir = input.right ? 1 : input.left ? -1 : r.facing;
+    const probeX = r.x + moveDir * 52;
+    let groundAhead = false;
+    for (const p of this.track.platforms) {
+      if ((p.kind === 'solid' || p.kind === 'oneway' || p.kind === 'bounce') && probeX >= p.x && probeX <= p.x + p.w && p.y >= r.y - 24 && p.y <= r.y + 170) {
+        groundAhead = true;
+        break;
+      }
+    }
+    if (!groundAhead && r.onGround) {
+      input.jumpPressed = true;
+    }
+
+    // Climb upper platforms to reach higher target
+    if (dy < -55 && (r.onGround || (r.vy > 110 && r.jumpsRemaining > 0))) {
+      input.jumpPressed = true;
+    }
+
+    // Combat actions against nearest rival
+    if (nearestRival) {
+      const facingRival = (nearestRival.x - r.x) * r.facing >= -14;
+      if (nearestDist < 78) {
+        if (nearestRival.x < r.x - 10) {
+          input.left = true;
+          input.right = false;
+        } else if (nearestRival.x > r.x + 10) {
+          input.right = true;
+          input.left = false;
+        }
+        if (nearestRival.y < r.y - 26) input.up = true;
+        input.attackPressed = true;
+      } else if (
+        r.heldTrap &&
+        (r.heldTrap === 'shuriken' || r.heldTrap === 'bomb') &&
+        facingRival &&
+        nearestDist > 85 &&
+        nearestDist < 380 &&
+        Math.abs(nearestRival.y - r.y) < 75
+      ) {
+        input.trapPressed = true;
+      } else if (
+        r.heldTrap &&
+        r.heldTrap !== 'shuriken' &&
+        r.heldTrap !== 'bomb' &&
+        r.onGround &&
+        nearestDist < 140
+      ) {
+        input.trapPressed = true;
+      } else if (r.dashCooldown <= 0 && nearestDist > 120 && nearestDist < 260 && Math.abs(dy) < 40 && groundAhead) {
+        input.dashPressed = true;
+      }
+    }
+
+    return input;
+  }
+
   private updateCamera(dt: number): void {
     let targetX = this.track.spawnX + 180;
     let targetY = this.track.spawnY - 40;
     let targetZoom = 1;
 
-    if (this.demoMode) {
-      const ordered = computeRankings(this.racers, this.track.length);
+    if (this.matchType === 'arena' && this.track.arenaBounds) {
+      const b = this.track.arenaBounds;
+      const arenaMidX = (b.minX + b.maxX) * 0.5;
+      const alive = this.racers.filter((r) => !r.eliminated);
+      if (alive.length > 0) {
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minY = Infinity;
+        let maxY = -Infinity;
+        for (const r of alive) {
+          const cx = Math.max(b.minX, Math.min(b.maxX, r.x));
+          const cy = Math.max(b.minY, Math.min(b.maxY, r.y));
+          if (cx < minX) minX = cx;
+          if (cx > maxX) maxX = cx;
+          if (cy < minY) minY = cy;
+          if (cy > maxY) maxY = cy;
+        }
+        targetX = arenaMidX * 0.55 + ((minX + maxX) * 0.5) * 0.45;
+        targetY = 275 * 0.55 + ((minY + maxY) * 0.5 - 30) * 0.45;
+        const spread = Math.max(maxX - minX, (maxY - minY) * 1.4);
+        targetZoom = Math.max(0.84, Math.min(1.0, 1.06 - spread / 3400));
+      } else {
+        targetX = arenaMidX;
+        targetY = 285;
+        targetZoom = 0.9;
+      }
+    } else if (this.demoMode) {
+      const ordered = computeRankings(this.racers, this.track.length, this.matchType);
       const focus = ordered[0] ?? this.racers[0];
       targetX = focus.x + 120;
       targetY = focus.y - 60;

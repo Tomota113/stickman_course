@@ -1,6 +1,6 @@
 import { Pause, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { STICKMAN_APPEARANCES, TRAP_META } from '../game/constants';
-import type { GameMode, TrapKind } from '../game/types';
+import type { GameMode, MatchType, TrapKind } from '../game/types';
 import { TrapIcon } from './StickIcons';
 
 export interface HUDProgressPin {
@@ -11,11 +11,18 @@ export interface HUDProgressPin {
 }
 
 export interface HUDSnapshot {
+  matchType: MatchType;
   rank: number;
   totalRacers: number;
   raceTime: number;
+  arenaTimeRemaining: number;
   countdown: number;
   raceStarted: boolean;
+  hp: number;
+  maxHp: number;
+  stocks: number;
+  kosScored: number;
+  aliveCount: number;
   heldTrap: TrapKind | null;
   trapRegenProgress: number;
   dashReadyRatio: number;
@@ -39,11 +46,19 @@ function formatOrdinal(rank: number): string {
 }
 
 function formatTimer(seconds: number): string {
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-  const tenths = Math.floor((seconds * 10) % 10);
+  const safe = Math.max(0, seconds);
+  const mins = Math.floor(safe / 60);
+  const secs = Math.floor(safe % 60);
+  const tenths = Math.floor((safe * 10) % 10);
   const mStr = mins > 0 ? `${String(mins).padStart(2, '0')}:` : '';
   return `${mStr}${String(secs).padStart(2, '0')}.${tenths}`;
+}
+
+function formatCountdownClock(seconds: number): string {
+  const safe = Math.max(0, Math.ceil(seconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 export function GameHUD({
@@ -57,66 +72,130 @@ export function GameHUD({
 }: GameHUDProps) {
   const trapInfo = hud.heldTrap ? TRAP_META[hud.heldTrap] : null;
   const p2TrapInfo = hud.p2HeldTrap ? TRAP_META[hud.p2HeldTrap] : null;
+  const isArena = hud.matchType === 'arena';
+  const hpPct = Math.max(0, Math.min(100, Math.round((hud.hp / Math.max(1, hud.maxHp)) * 100)));
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4 sm:p-5">
-      {/* Top Row: Placement & Progress (Left) + Timer & Utilities (Right) */}
+      {/* Top Row: Placement/Progress or Arena Vitality (Left) + Timer & Utilities (Right) */}
       <div className="flex items-start justify-between gap-4">
-        {/* Top-Left Cluster: Placement & Sketchbook Race Track Bar */}
-        <div className="flex items-center gap-4">
-          <div className="flex flex-col leading-none">
-            <span className="text-[11px] font-bold tracking-wider uppercase text-[#57534E] ink-stroke-text">
-              Rang
-            </span>
-            <div className="flex items-baseline gap-1">
-              <span
-                data-testid="hud-rank"
-                className="font-display font-extrabold text-3xl sm:text-4xl text-[#141418] ink-stroke-text font-mono-num"
-              >
-                {formatOrdinal(hud.rank)}
-              </span>
-              <span className="text-sm font-bold text-[#57534E] ink-stroke-text font-mono-num">
-                /{hud.totalRacers}
-              </span>
-            </div>
-          </div>
-
-          {/* Live Race Progress Line */}
-          <div className="hidden sm:flex flex-col gap-1 w-52 md:w-64 pt-1">
-            <div className="flex justify-between text-[11px] font-bold text-[#57534E] ink-stroke-text">
-              <span>Départ</span>
-              <span>Arrivée</span>
-            </div>
-            <div className="relative h-3.5 bg-[#FAF7F0] border-2 border-[#141418] rounded-sm">
-              {/* Checkered finish marker */}
-              <div className="absolute right-0 top-0 bottom-0 w-2 bg-[#E11D48]" />
-              {hud.pins.map((pin) => (
+        {isArena ? (
+          /* Arena Mode Top-Left: Stock Sockets + HP Bar + K.O.s */
+          <div className="flex items-center gap-4">
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold tracking-wider uppercase text-[#57534E] ink-stroke-text">
+                  Vies
+                </span>
+                <div className="flex items-center gap-1.5" data-testid="hud-stocks">
+                  {[0, 1, 2].map((idx) => (
+                    <span
+                      key={idx}
+                      className={`w-3.5 h-3.5 rounded-full border-2 border-[#141418] ${
+                        idx < hud.stocks ? 'bg-[#E11D48]' : 'bg-[#FAF7F0]/70'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <span
+                  data-testid="hud-hp"
+                  className="text-xs font-mono-num font-extrabold text-[#141418] ink-stroke-text ml-1"
+                >
+                  {hpPct} PV
+                </span>
+              </div>
+              <div className="w-44 sm:w-52 h-3.5 bg-[#FAF7F0] border-2 border-[#141418] rounded-sm overflow-hidden">
                 <div
-                  key={pin.id}
+                  className="h-full transition-none"
                   style={{
-                    left: `${Math.min(96, Math.max(2, pin.progress * 100))}%`,
-                    backgroundColor: pin.color,
+                    width: `${hpPct}%`,
+                    backgroundColor: hpPct > 50 ? '#16A34A' : hpPct > 25 ? '#F59E0B' : '#E11D48',
                   }}
-                  className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full border-2 border-[#141418] ${
-                    pin.isPrimary ? 'w-4 h-4 z-10' : 'w-2.5 h-2.5 opacity-85'
-                  }`}
                 />
-              ))}
+              </div>
+            </div>
+
+            <div className="flex items-baseline gap-4 pt-0.5">
+              <div className="flex flex-col leading-none">
+                <span className="text-[11px] font-bold tracking-wider uppercase text-[#57534E] ink-stroke-text">
+                  K.O.
+                </span>
+                <span
+                  data-testid="hud-kos"
+                  className="font-display font-extrabold text-3xl text-[#141418] ink-stroke-text font-mono-num"
+                >
+                  {hud.kosScored}
+                </span>
+              </div>
+              <div className="hidden sm:flex flex-col leading-none">
+                <span className="text-[11px] font-bold tracking-wider uppercase text-[#57534E] ink-stroke-text">
+                  En lice
+                </span>
+                <span className="font-display font-extrabold text-2xl text-[#141418] ink-stroke-text font-mono-num">
+                  {hud.aliveCount}/{hud.totalRacers}
+                </span>
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          /* Race Mode Top-Left: Placement & Sketchbook Race Track Bar */
+          <div className="flex items-center gap-4">
+            <div className="flex flex-col leading-none">
+              <span className="text-[11px] font-bold tracking-wider uppercase text-[#57534E] ink-stroke-text">
+                Rang
+              </span>
+              <div className="flex items-baseline gap-1">
+                <span
+                  data-testid="hud-rank"
+                  className="font-display font-extrabold text-3xl sm:text-4xl text-[#141418] ink-stroke-text font-mono-num"
+                >
+                  {formatOrdinal(hud.rank)}
+                </span>
+                <span className="text-sm font-bold text-[#57534E] ink-stroke-text font-mono-num">
+                  /{hud.totalRacers}
+                </span>
+              </div>
+            </div>
+
+            {/* Live Race Progress Line */}
+            <div className="hidden sm:flex flex-col gap-1 w-52 md:w-64 pt-1">
+              <div className="flex justify-between text-[11px] font-bold text-[#57534E] ink-stroke-text">
+                <span>Départ</span>
+                <span>Arrivée</span>
+              </div>
+              <div className="relative h-3.5 bg-[#FAF7F0] border-2 border-[#141418] rounded-sm">
+                {/* Checkered finish marker */}
+                <div className="absolute right-0 top-0 bottom-0 w-2 bg-[#E11D48]" />
+                {hud.pins.map((pin) => (
+                  <div
+                    key={pin.id}
+                    style={{
+                      left: `${Math.min(96, Math.max(2, pin.progress * 100))}%`,
+                      backgroundColor: pin.color,
+                    }}
+                    className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full border-2 border-[#141418] ${
+                      pin.isPrimary ? 'w-4 h-4 z-10' : 'w-2.5 h-2.5 opacity-85'
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Top-Right Cluster: Timer + Square Utility Buttons */}
         <div className="flex items-center gap-2 sm:gap-3 pointer-events-auto">
           <div className="flex flex-col items-end leading-none mr-1">
             <span className="text-[11px] font-bold tracking-wider uppercase text-[#57534E] ink-stroke-text">
-              Chrono
+              {isArena ? 'Temps' : 'Chrono'}
             </span>
             <span
               data-testid="hud-timer"
-              className="font-mono-num font-bold text-2xl sm:text-3xl text-[#141418] ink-stroke-text"
+              className={`font-mono-num font-bold text-2xl sm:text-3xl ink-stroke-text ${
+                isArena && hud.arenaTimeRemaining <= 15 ? 'text-[#E11D48]' : 'text-[#141418]'
+              }`}
             >
-              {formatTimer(hud.raceTime)}
+              {isArena ? formatCountdownClock(hud.arenaTimeRemaining) : formatTimer(hud.raceTime)}
             </span>
           </div>
 

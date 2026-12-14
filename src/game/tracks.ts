@@ -260,14 +260,168 @@ function createAreneTrack(): TrackDefinition {
   };
 }
 
+function createArenaCahier(): TrackDefinition {
+  const platforms: Platform[] = [
+    // Main central brawling floor
+    plat('ac_main', 140, 440, 820, 46, 'solid'),
+    // Lower side safety islands with springs
+    plat('ac_left_low', -30, 405, 130, 26, 'solid'),
+    plat('ac_right_low', 1000, 405, 130, 26, 'solid'),
+    plat('ac_bounce_l', -10, 392, 68, 16, 'bounce'),
+    plat('ac_bounce_r', 1042, 392, 68, 16, 'bounce'),
+    // Mid-tier dual platforms (classic Stick Fight layout!)
+    plat('ac_mid_l', 180, 305, 220, 20, 'oneway'),
+    plat('ac_mid_r', 700, 305, 220, 20, 'oneway'),
+    // High king-of-the-hill platform
+    plat('ac_top', 420, 195, 260, 20, 'oneway'),
+    // Side wall-jump columns
+    plat('ac_col_l', 85, 170, 24, 150, 'wall'),
+    plat('ac_col_r', 990, 170, 24, 150, 'wall'),
+  ];
+
+  const crates: TrapCrate[] = [
+    crate('aca1', 550, 150),
+    crate('aca2', 290, 260),
+    crate('aca3', 810, 260),
+    crate('aca4', 550, 390),
+  ];
+
+  return {
+    id: 'arene_cahier',
+    name: 'Arène Cahier',
+    subtitle: 'Bagarre Stick Fight · Plateformes & éjections',
+    isArena: true,
+    arenaBounds: { minX: -120, maxX: 1220, minY: 40, maxY: 660 },
+    arenaSpawns: [
+      { x: 260, y: 390 },
+      { x: 840, y: 390 },
+      { x: 290, y: 265 },
+      { x: 810, y: 265 },
+    ],
+    length: 1100,
+    spawnX: 260,
+    spawnY: 390,
+    deathY: 660,
+    theme: 'notebook',
+    platforms,
+    crates,
+    checkpoints: [{ x: 550, y: 380 }],
+  };
+}
+
+function createTourEchafaud(): TrackDefinition {
+  const platforms: Platform[] = [
+    // Split twin foundations with central hazard pit
+    plat('te_left', 90, 455, 360, 42, 'solid'),
+    plat('te_right', 650, 455, 360, 42, 'solid'),
+    plat('te_haz_mid', 485, 470, 130, 20, 'hazard'),
+    // Moving crane bridge across the center
+    plat('te_crane', 450, 345, 200, 20, 'solid', { moveAxis: 'y', moveAmp: 62, moveSpeed: 2.0, movePhase: 0 }),
+    // Scaffolding wings
+    plat('te_w_l', 110, 285, 210, 18, 'oneway'),
+    plat('te_w_r', 780, 285, 210, 18, 'oneway'),
+    // Top beams
+    plat('te_top_l', 250, 175, 200, 18, 'oneway'),
+    plat('te_top_r', 650, 175, 200, 18, 'oneway'),
+    // Wall pillars
+    plat('te_wall_l', 40, 180, 26, 220, 'wall'),
+    plat('te_wall_r', 1034, 180, 26, 220, 'wall'),
+    plat('te_bounce_l', 120, 440, 72, 16, 'bounce'),
+    plat('te_bounce_r', 908, 440, 72, 16, 'bounce'),
+  ];
+
+  const crates: TrapCrate[] = [
+    crate('tec1', 550, 235),
+    crate('tec2', 215, 240),
+    crate('tec3', 885, 240),
+    crate('tec4', 350, 130),
+    crate('tec5', 750, 130),
+  ];
+
+  return {
+    id: 'tour_echafaud',
+    name: 'Tour Échafaud',
+    subtitle: 'Grue mobile · Pièges en hauteur & fosse centrale',
+    isArena: true,
+    arenaBounds: { minX: -100, maxX: 1200, minY: 40, maxY: 660 },
+    arenaSpawns: [
+      { x: 240, y: 400 },
+      { x: 860, y: 400 },
+      { x: 210, y: 240 },
+      { x: 890, y: 240 },
+    ],
+    length: 1100,
+    spawnX: 240,
+    spawnY: 400,
+    deathY: 660,
+    theme: 'blueprint',
+    platforms,
+    crates,
+    checkpoints: [{ x: 260, y: 390 }],
+  };
+}
+
+function createPontSuspendu(): TrackDefinition {
+  const platforms: Platform[] = [
+    // Narrow high-tension bridge
+    plat('ps_bridge', 180, 420, 740, 34, 'solid'),
+    plat('ps_boost_l', 240, 410, 100, 12, 'boost'),
+    // Overhead clash beams
+    plat('ps_beam_c', 360, 285, 380, 22, 'oneway'),
+    plat('ps_move_l', 80, 315, 160, 20, 'solid', { moveAxis: 'y', moveAmp: 55, moveSpeed: 2.2, movePhase: 0.5 }),
+    plat('ps_move_r', 860, 315, 160, 20, 'solid', { moveAxis: 'y', moveAmp: 55, moveSpeed: 2.2, movePhase: 3.6 }),
+    plat('ps_top', 450, 175, 200, 18, 'oneway'),
+    plat('ps_bounce_c', 515, 405, 70, 16, 'bounce'),
+  ];
+
+  const crates: TrapCrate[] = [
+    crate('psc1', 550, 130),
+    crate('psc2', 420, 240),
+    crate('psc3', 680, 240),
+    crate('psc4', 320, 370),
+    crate('psc5', 780, 370),
+  ];
+
+  return {
+    id: 'pont_suspendu',
+    name: 'Pont Suspendu',
+    subtitle: 'Duel serré · Plateformes mobiles & caisses rapides',
+    isArena: true,
+    arenaBounds: { minX: -120, maxX: 1220, minY: 40, maxY: 650 },
+    arenaSpawns: [
+      { x: 290, y: 370 },
+      { x: 810, y: 370 },
+      { x: 450, y: 240 },
+      { x: 650, y: 240 },
+    ],
+    length: 1100,
+    spawnX: 290,
+    spawnY: 370,
+    deathY: 650,
+    theme: 'studio',
+    platforms,
+    crates,
+    checkpoints: [{ x: 550, y: 360 }],
+  };
+}
+
 export const TRACK_LIST: Array<{ id: TrackId; name: string; subtitle: string }> = [
   { id: 'cahier', name: 'Cahier Flash', subtitle: 'Parkour classique · Sauts muraux & raccourcis' },
   { id: 'chantier', name: 'Chantier', subtitle: 'Échafaudages mobiles · Grues & pièges aériens' },
   { id: 'arene', name: 'Arène Chrono', subtitle: 'Bagarre intense · Caisses denses & turbo' },
 ];
 
+export const ARENA_LIST: Array<{ id: TrackId; name: string; subtitle: string }> = [
+  { id: 'arene_cahier', name: 'Arène Cahier', subtitle: 'Bagarre Stick Fight · Plateformes & éjections' },
+  { id: 'tour_echafaud', name: 'Tour Échafaud', subtitle: 'Grue mobile · Pièges en hauteur & fosse centrale' },
+  { id: 'pont_suspendu', name: 'Pont Suspendu', subtitle: 'Duel serré · Plateformes mobiles & caisses rapides' },
+];
+
 export function buildTrack(id: TrackId): TrackDefinition {
   if (id === 'chantier') return createChantierTrack();
   if (id === 'arene') return createAreneTrack();
+  if (id === 'arene_cahier') return createArenaCahier();
+  if (id === 'tour_echafaud') return createTourEchafaud();
+  if (id === 'pont_suspendu') return createPontSuspendu();
   return createCahierTrack();
 }

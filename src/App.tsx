@@ -9,7 +9,7 @@ import { InputHub } from './game/inputHub';
 import { MultiplayerClient } from './game/multiplayerClient';
 import { GameSimulation } from './game/simulation';
 import { renderSimulation } from './game/stickmanRenderer';
-import type { GameMode, GameScreenState, RaceSummary, RoomStatePayload, TrackId } from './game/types';
+import type { GameMode, GameScreenState, MatchType, RaceSummary, RoomStatePayload, TrackId } from './game/types';
 
 function loadBestTimes(): Partial<Record<TrackId, number>> {
   try {
@@ -37,11 +37,18 @@ function saveBestTime(trackId: TrackId, seconds: number): { best: number; isNew:
 }
 
 const INITIAL_HUD: HUDSnapshot = {
+  matchType: 'race',
   rank: 1,
   totalRacers: 4,
   raceTime: 0,
+  arenaTimeRemaining: 90,
   countdown: 3,
   raceStarted: false,
+  hp: 100,
+  maxHp: 100,
+  stocks: 3,
+  kosScored: 0,
+  aliveCount: 4,
   heldTrap: 'bomb',
   trapRegenProgress: 0,
   dashReadyRatio: 1,
@@ -53,6 +60,7 @@ const INITIAL_HUD: HUDSnapshot = {
 export default function App() {
   const [screen, setScreen] = useState<GameScreenState>('title');
   const [mode, setMode] = useState<GameMode>('solo');
+  const [matchType, setMatchType] = useState<MatchType>('race');
   const [trackId, setTrackId] = useState<TrackId>('cahier');
   const [colorIndex, setColorIndex] = useState<number>(0);
   const [playerName, setPlayerName] = useState<string>('Stickman');
@@ -73,6 +81,7 @@ export default function App() {
   const mpClientRef = useRef<MultiplayerClient | null>(null);
   const screenRef = useRef<GameScreenState>('title');
   const modeRef = useRef<GameMode>('solo');
+  const matchTypeRef = useRef<MatchType>('race');
   const trackRef = useRef<TrackId>('cahier');
   const colorRef = useRef<number>(0);
   const nameRef = useRef<string>('Stickman');
@@ -80,6 +89,7 @@ export default function App() {
 
   screenRef.current = screen;
   modeRef.current = mode;
+  matchTypeRef.current = matchType;
   trackRef.current = trackId;
   colorRef.current = colorIndex;
   nameRef.current = playerName;
@@ -158,9 +168,10 @@ export default function App() {
   );
 
   const launchDemo = useCallback(
-    (targetTrack: TrackId) => {
+    (targetTrack: TrackId, targetMatchType?: MatchType) => {
       simRef.current = new GameSimulation({
         mode: 'solo',
+        matchType: targetMatchType,
         trackId: targetTrack,
         demoMode: true,
       });
@@ -171,10 +182,12 @@ export default function App() {
   const launchRace = useCallback(
     (opts?: {
       overrideMode?: GameMode;
+      overrideMatchType?: MatchType;
       overrideTrack?: TrackId;
       onlineRoom?: RoomStatePayload;
     }) => {
       const activeMode = opts?.overrideMode ?? modeRef.current;
+      const activeMatchType = opts?.overrideMatchType ?? matchTypeRef.current;
       const activeTrack = opts?.overrideTrack ?? trackRef.current;
       const activeRoom = opts?.onlineRoom ?? roomRef.current;
 
@@ -186,6 +199,7 @@ export default function App() {
 
       simRef.current = new GameSimulation({
         mode: activeMode,
+        matchType: activeMatchType,
         trackId: activeTrack,
         demoMode: false,
         localPlayerId: mpClientRef.current?.clientId ?? 'p1',
@@ -201,12 +215,14 @@ export default function App() {
             mpClientRef.current?.sendTrapTrigger(trapId, victimId),
           onNetworkFinish: (finishTime) => mpClientRef.current?.sendFinish(finishTime),
           onRaceFinished: (raceSummary) => {
-            const primaryRow = raceSummary.rankings.find((r) => r.isHuman);
-            if (primaryRow && primaryRow.finishTime !== null) {
-              const rec = saveBestTime(raceSummary.trackId, primaryRow.finishTime);
-              raceSummary.isNewRecord = rec.isNew;
-              raceSummary.bestTime = rec.best;
-              setBestTimes(loadBestTimes());
+            if (raceSummary.matchType === 'race') {
+              const primaryRow = raceSummary.rankings.find((r) => r.isHuman);
+              if (primaryRow && primaryRow.finishTime !== null) {
+                const rec = saveBestTime(raceSummary.trackId, primaryRow.finishTime);
+                raceSummary.isNewRecord = rec.isNew;
+                raceSummary.bestTime = rec.best;
+                setBestTimes(loadBestTimes());
+              }
             }
             setSummary(raceSummary);
             setScreen('gameover');
@@ -236,6 +252,7 @@ export default function App() {
       onRoomUpdated: (updatedRoom) => {
         setRoomError(null);
         setRoom(updatedRoom);
+        setMatchType(updatedRoom.matchType);
         setTrackId(updatedRoom.trackId);
       },
       onRoomLeft: () => {
@@ -248,9 +265,11 @@ export default function App() {
       onRaceStarted: (startedRoom) => {
         setRoom(startedRoom);
         setMode('online');
+        setMatchType(startedRoom.matchType);
         setTrackId(startedRoom.trackId);
         launchRace({
           overrideMode: 'online',
+          overrideMatchType: startedRoom.matchType,
           overrideTrack: startedRoom.trackId,
           onlineRoom: startedRoom,
         });
@@ -282,9 +301,16 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
-      launchRace({ overrideMode: 'solo', overrideTrack: 'cahier' });
+      const wantsArena = params.get('match') === 'arena';
+      if (wantsArena) {
+        setMatchType('arena');
+        setTrackId('arene_cahier');
+        launchRace({ overrideMode: 'solo', overrideMatchType: 'arena', overrideTrack: 'arene_cahier' });
+      } else {
+        launchRace({ overrideMode: 'solo', overrideMatchType: 'race', overrideTrack: 'cahier' });
+      }
     } else {
-      launchDemo('cahier');
+      launchDemo('cahier', 'race');
     }
 
     const canvas = canvasRef.current;
@@ -343,11 +369,18 @@ export default function App() {
           const p1 = sim.getPrimaryRacer();
           const p2 = sim.racers.find((r) => r.controlSlot === 1);
           setHud({
+            matchType: sim.matchType,
             rank: p1.rank,
             totalRacers: sim.racers.length,
             raceTime: sim.raceTime,
+            arenaTimeRemaining: Math.max(0, sim.arenaTimeLimit - sim.raceTime),
             countdown: sim.countdownTimer,
             raceStarted: sim.raceStarted,
+            hp: p1.hp,
+            maxHp: p1.maxHp,
+            stocks: p1.stocks,
+            kosScored: p1.kosScored,
+            aliveCount: sim.racers.filter((r) => !r.eliminated).length,
             heldTrap: p1.heldTrap,
             trapRegenProgress: Math.min(1, p1.trapRegenTimer / PHYSICS.TRAP_REGEN_TIME),
             dashReadyRatio: Math.max(0, 1 - p1.dashCooldown / PHYSICS.DASH_COOLDOWN),
@@ -455,10 +488,19 @@ export default function App() {
     };
   }, [launchRace]);
 
+  const handleSelectMatchType = (nextMatchType: MatchType) => {
+    setMatchType(nextMatchType);
+    const nextTrack: TrackId = nextMatchType === 'arena' ? 'arene_cahier' : 'cahier';
+    setTrackId(nextTrack);
+    if (screen === 'title') {
+      launchDemo(nextTrack, nextMatchType);
+    }
+  };
+
   const handleSelectTrack = (nextTrack: TrackId) => {
     setTrackId(nextTrack);
     if (screen === 'title') {
-      launchDemo(nextTrack);
+      launchDemo(nextTrack, matchType);
     }
   };
 
@@ -476,7 +518,7 @@ export default function App() {
     }
     setSummary(null);
     setScreen('title');
-    launchDemo(trackId);
+    launchDemo(trackId, matchType);
   };
 
   return (
@@ -491,10 +533,12 @@ export default function App() {
       {screen === 'title' && (
         <TitleScreen
           mode={mode}
+          matchType={matchType}
           trackId={trackId}
           colorIndex={colorIndex}
           bestTime={bestTimes[trackId] ?? null}
           onSelectMode={setMode}
+          onSelectMatchType={handleSelectMatchType}
           onSelectTrack={handleSelectTrack}
           onSelectColor={setColorIndex}
           onStart={() => launchRace()}
@@ -513,6 +557,7 @@ export default function App() {
           errorMessage={roomError}
           playerName={playerName}
           colorIndex={colorIndex}
+          matchType={matchType}
           trackId={trackId}
           onChangeName={setPlayerName}
           onChangeColor={(idx) => {
@@ -521,7 +566,7 @@ export default function App() {
           }}
           onCreateRoom={() => {
             setRoomError(null);
-            mpClientRef.current?.createRoom(playerName, colorIndex, trackId);
+            mpClientRef.current?.createRoom(playerName, colorIndex, matchType, trackId);
           }}
           onJoinRoom={(code) => {
             setRoomError(null);

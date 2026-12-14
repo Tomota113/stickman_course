@@ -2,16 +2,16 @@ import { STICKMAN_APPEARANCES } from './constants';
 import type { GameSimulation } from './simulation';
 import type { ActiveTrap, Platform, RacerState } from './types';
 
-interface Vec2 {
+export interface Vec2 {
   x: number;
   y: number;
 }
 
 /**
- * Exact 2-bone analytical Inverse Kinematics solver so stickman knees and elbows
- * bend naturally like Pivot Animator / Alan Becker Flash stickman animations.
+ * Exact 2-bone analytical Inverse Kinematics solver so stickman knees bend FORWARD
+ * and elbows bend BACKWARD like Pivot Animator / Alan Becker Flash animations.
  */
-function solveTwoBoneIK(
+export function solveTwoBoneIK(
   root: Vec2,
   target: Vec2,
   len1: number,
@@ -118,8 +118,21 @@ export function renderSimulation(
   // 2. Parallax sketched skyline silhouettes in world space
   drawWorldParallax(ctx, sim, width);
 
-  // 3. Start & Finish banners (hand-inked animator flags)
-  drawStartAndFinish(ctx, sim, boilFrame);
+  // 3. Start & Finish banners (race mode only) or Arena KO pit line
+  if (!sim.track.isArena) {
+    drawStartAndFinish(ctx, sim, boilFrame);
+  } else {
+    ctx.save();
+    ctx.setLineDash([10, 10]);
+    ctx.strokeStyle = 'rgba(225, 29, 72, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-220, sim.track.deathY - 35);
+    ctx.lineTo(1320, sim.track.deathY - 35);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
 
   // 4. Platforms, bounce pads, boost strips, hazards (frustum culled)
   for (let i = 0; i < sim.track.platforms.length; i++) {
@@ -144,8 +157,9 @@ export function renderSimulation(
   // 7. Stickman Racers (draw bots first, human player on top for legibility)
   const sortedDraw = [...sim.racers].sort((a, b) => Number(a.isHuman) - Number(b.isHuman));
   for (const r of sortedDraw) {
+    if (r.eliminated && r.koTimer <= 0) continue;
     if (r.x < viewLeft - 80 || r.x > viewRight + 80) continue;
-    drawStickman(ctx, r, sim.elapsedTime);
+    drawStickman(ctx, r, sim.elapsedTime, Boolean(sim.track.isArena));
   }
 
   // 8. Smear Arcs (Flash animation combat slashes)
@@ -513,12 +527,45 @@ function drawActiveTrap(ctx: CanvasRenderingContext2D, t: ActiveTrap, time: numb
     ctx.beginPath();
     ctx.ellipse(-8, -3, 7, 1.8, 0, 0, Math.PI * 2);
     ctx.fill();
+  } else if (t.kind === 'shuriken') {
+    // Fast spinning 4-blade ink shuriken with trailing streak
+    const dir = Math.sign(t.vx || 1);
+    ctx.strokeStyle = 'rgba(225, 29, 72, 0.45)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-dir * 26, 0);
+    ctx.stroke();
+
+    ctx.rotate(time * 28 * dir);
+    ctx.fillStyle = '#141418';
+    ctx.strokeStyle = '#E11D48';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (let k = 0; k < 8; k++) {
+      const rad = k % 2 === 0 ? 11 : 3.5;
+      const a = (k * Math.PI) / 4;
+      if (k === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#FAF7F0';
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.5, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   ctx.restore();
 }
 
-function drawStickman(ctx: CanvasRenderingContext2D, r: RacerState, time: number): void {
+function drawStickman(
+  ctx: CanvasRenderingContext2D,
+  r: RacerState,
+  time: number,
+  isArena: boolean,
+): void {
   const appearance = STICKMAN_APPEARANCES[r.colorIndex];
   const blinkSkip = r.invulnTimer > 0 && Math.floor(time * 22) % 2 === 0;
   if (blinkSkip) return;
@@ -611,30 +658,30 @@ function drawStickman(ctx: CanvasRenderingContext2D, r: RacerState, time: number
     handRTarget = rising ? { x: f * 16, y: -54 } : { x: f * 18, y: -38 };
     handLTarget = rising ? { x: -f * 14, y: -36 } : { x: -f * 16, y: -52 };
   } else if (Math.abs(r.vx) > 25) {
-    // Classic hyper-fluid stickman sprint cycle!
+    // Forward-driving athletic stickman sprint cycle (facing-aware!)
     const phase = r.runCycle;
     const bounce = Math.abs(Math.sin(phase)) * 4.5;
     hip = { x: 0, y: -24 - bounce };
-    shoulder = { x: f * (7 + speedRatio * 7), y: -42 - bounce };
-    headCenter = { x: shoulder.x + f * 3, y: shoulder.y - 10 };
+    shoulder = { x: f * (9 + speedRatio * 7), y: -41 - bounce };
+    headCenter = { x: shoulder.x + f * 3.5, y: shoulder.y - 9.5 };
 
     const strideX = 16 + speedRatio * 6;
-    const liftY = 12;
+    const liftY = 13;
     footRTarget = {
-      x: Math.cos(phase) * strideX,
+      x: f * Math.cos(phase) * strideX,
       y: Math.min(0, Math.sin(phase) * liftY),
     };
     footLTarget = {
-      x: Math.cos(phase + Math.PI) * strideX,
+      x: f * Math.cos(phase + Math.PI) * strideX,
       y: Math.min(0, Math.sin(phase + Math.PI) * liftY),
     };
     handRTarget = {
-      x: shoulder.x + Math.cos(phase + Math.PI) * 16,
-      y: shoulder.y + 10 + Math.sin(phase + Math.PI) * 8,
+      x: shoulder.x + f * Math.cos(phase + Math.PI) * 15,
+      y: shoulder.y + 8 + Math.sin(phase + Math.PI) * 7,
     };
     handLTarget = {
-      x: shoulder.x + Math.cos(phase) * 16,
-      y: shoulder.y + 10 + Math.sin(phase) * 8,
+      x: shoulder.x + f * Math.cos(phase) * 15,
+      y: shoulder.y + 8 + Math.sin(phase) * 7,
     };
   } else {
     // Martial arts breathing idle stance
@@ -677,11 +724,13 @@ function drawStickman(ctx: CanvasRenderingContext2D, r: RacerState, time: number
     }
   }
 
-  // Solve 2-bone IK for legs & arms
-  const legR = solveTwoBoneIK(hip, footRTarget, 14, 14, f);
-  const legL = solveTwoBoneIK(hip, footLTarget, 14, 14, f);
-  const armR = solveTwoBoneIK(shoulder, handRTarget, 12, 12, (-f) as 1 | -1);
-  const armL = solveTwoBoneIK(shoulder, handLTarget, 12, 12, (-f) as 1 | -1);
+  // Solve 2-bone IK: knees bend FORWARD (-f in Canvas +Y-down), elbows bend BACKWARD (+f)
+  const kneeBend = (-f) as 1 | -1;
+  const elbowBend = f as 1 | -1;
+  const legR = solveTwoBoneIK(hip, footRTarget, 14, 14, kneeBend);
+  const legL = solveTwoBoneIK(hip, footLTarget, 14, 14, kneeBend);
+  const armR = solveTwoBoneIK(shoulder, handRTarget, 12, 12, elbowBend);
+  const armL = solveTwoBoneIK(shoulder, handLTarget, 12, 12, elbowBend);
 
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -765,8 +814,28 @@ function drawStickman(ctx: CanvasRenderingContext2D, r: RacerState, time: number
       ctx.fill();
     }
 
-    // Subtle gaze-routed dash recharge bar directly under player tag
-    if (r.isHuman && r.dashCooldown > 0) {
+    // Arena Stick Fight overhead HP bar & stock pips
+    if (isArena) {
+      const hpRatio = Math.max(0, r.hp / Math.max(1, r.maxHp));
+      const barW = 34;
+      const barY = tagY + 4;
+      ctx.fillStyle = '#FAF7F0';
+      ctx.fillRect(r.x - barW / 2 - 1, barY - 1, barW + 2, 6);
+      ctx.fillStyle = hpRatio > 0.35 ? appearance.accentColor : '#DC2626';
+      ctx.fillRect(r.x - barW / 2, barY, barW * hpRatio, 4);
+      ctx.strokeStyle = '#141418';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(r.x - barW / 2 - 1, barY - 1, barW + 2, 6);
+
+      // Stock dots
+      for (let s = 0; s < 3; s++) {
+        ctx.beginPath();
+        ctx.arc(r.x - 8 + s * 8, barY + 10, 2.3, 0, Math.PI * 2);
+        ctx.fillStyle = s < r.stocks ? appearance.accentColor : 'rgba(20,20,24,0.18)';
+        ctx.fill();
+      }
+    } else if (r.isHuman && r.dashCooldown > 0) {
+      // Subtle gaze-routed dash recharge bar directly under player tag
       const ratio = 1 - r.dashCooldown / 1.55;
       ctx.fillStyle = 'rgba(20, 20, 24, 0.22)';
       ctx.fillRect(r.x - 14, tagY + 5, 28, 3);

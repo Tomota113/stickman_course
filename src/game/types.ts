@@ -1,10 +1,12 @@
 export type GameMode = 'solo' | 'local2p' | 'online';
 
+export type MatchType = 'race' | 'arena';
+
 export type GameScreenState = 'title' | 'lobby' | 'playing' | 'paused' | 'gameover';
 
-export type TrackId = 'cahier' | 'chantier' | 'arene';
+export type TrackId = 'cahier' | 'chantier' | 'arene' | 'arene_cahier' | 'tour_echafaud' | 'pont_suspendu';
 
-export type TrapKind = 'bear_trap' | 'bomb' | 'spring' | 'ink_slick';
+export type TrapKind = 'bear_trap' | 'bomb' | 'spring' | 'ink_slick' | 'shuriken';
 
 export type AttackKind = 'jab' | 'cross' | 'spin_kick' | 'uppercut' | 'flying_kick' | 'slide_kick';
 
@@ -63,6 +65,9 @@ export interface TrackDefinition {
   id: TrackId;
   name: string;
   subtitle: string;
+  isArena?: boolean;
+  arenaBounds?: { minX: number; maxX: number; minY: number; maxY: number };
+  arenaSpawns?: Array<{ x: number; y: number }>;
   length: number;
   spawnX: number;
   spawnY: number;
@@ -154,6 +159,15 @@ export interface RacerState {
   respawnX: number;
   respawnY: number;
 
+  // Arena combat stats
+  hp: number;
+  maxHp: number;
+  stocks: number;
+  eliminated: boolean;
+  kosScored: number;
+  lastHitById: string | null;
+  lastHitTimer: number;
+
   // Animation state
   runCycle: number;
   squashX: number;
@@ -197,6 +211,7 @@ export interface SmearArc {
 }
 
 export interface RaceSummary {
+  matchType: MatchType;
   trackId: TrackId;
   mode: GameMode;
   duration: number;
@@ -211,6 +226,8 @@ export interface RaceSummary {
     progress: number;
     hitsLanded: number;
     trapsHit: number;
+    kosScored: number;
+    stocks: number;
   }>;
   isNewRecord: boolean;
   bestTime: number | null;
@@ -227,6 +244,7 @@ export interface LobbyPlayer {
 
 export interface RoomStatePayload {
   code: string;
+  matchType: MatchType;
   trackId: TrackId;
   fillWithBots: boolean;
   status: 'waiting' | 'racing' | 'finished';
@@ -253,6 +271,10 @@ export interface NetworkRacerSync {
   koTimer: number;
   heldTrap: TrapKind | null;
   runCycle: number;
+  hp: number;
+  stocks: number;
+  eliminated: boolean;
+  kosScored: number;
   finished: boolean;
   finishTime: number | null;
   hitsLanded: number;
@@ -260,10 +282,10 @@ export interface NetworkRacerSync {
 }
 
 export type ClientWSMessage =
-  | { type: 'room:create'; name: string; colorIndex: number; trackId: TrackId }
+  | { type: 'room:create'; name: string; colorIndex: number; matchType: MatchType; trackId: TrackId }
   | { type: 'room:join'; code: string; name: string; colorIndex: number }
   | { type: 'room:leave' }
-  | { type: 'room:config'; trackId?: TrackId; fillWithBots?: boolean; colorIndex?: number }
+  | { type: 'room:config'; matchType?: MatchType; trackId?: TrackId; fillWithBots?: boolean; colorIndex?: number }
   | { type: 'room:ready'; ready: boolean }
   | { type: 'room:start' }
   | { type: 'race:state'; state: NetworkRacerSync }
@@ -274,6 +296,7 @@ export type ClientWSMessage =
       vx: number;
       vy: number;
       stun: number;
+      damage: number;
       heavy: boolean;
       callout: string;
     }
@@ -295,6 +318,7 @@ export type ServerWSMessage =
       vx: number;
       vy: number;
       stun: number;
+      damage: number;
       heavy: boolean;
       callout: string;
     }

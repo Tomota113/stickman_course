@@ -80,9 +80,15 @@ export const TRAP_META: Record<TrapKind, TrapMeta> = {
     role: 'Fait déraper les rivaux',
     accent: '#141418',
   },
+  shuriken: {
+    kind: 'shuriken',
+    name: 'Shuriken Encre',
+    role: 'Tir rapide à distance',
+    accent: '#E11D48',
+  },
 };
 
-export const TRAP_POOL: TrapKind[] = ['bomb', 'bear_trap', 'spring', 'ink_slick'];
+export const TRAP_POOL: TrapKind[] = ['bomb', 'shuriken', 'bear_trap', 'spring', 'ink_slick'];
 
 export interface AttackSpec {
   duration: number;
@@ -93,6 +99,7 @@ export interface AttackSpec {
   knockX: number;
   knockY: number;
   stun: number;
+  damage: number;
   heavy: boolean;
   callout: string;
   cooldown: number;
@@ -108,6 +115,7 @@ export const ATTACK_SPECS: Record<AttackKind, AttackSpec> = {
     knockX: 310,
     knockY: -175,
     stun: 0.36,
+    damage: 12,
     heavy: false,
     callout: 'PAF!',
     cooldown: 0.11,
@@ -121,6 +129,7 @@ export const ATTACK_SPECS: Record<AttackKind, AttackSpec> = {
     knockX: 400,
     knockY: -225,
     stun: 0.45,
+    damage: 16,
     heavy: false,
     callout: 'BAM!',
     cooldown: 0.13,
@@ -134,6 +143,7 @@ export const ATTACK_SPECS: Record<AttackKind, AttackSpec> = {
     knockX: 610,
     knockY: -370,
     stun: 0.7,
+    damage: 26,
     heavy: true,
     callout: 'SMASH!',
     cooldown: 0.2,
@@ -147,6 +157,7 @@ export const ATTACK_SPECS: Record<AttackKind, AttackSpec> = {
     knockX: 250,
     knockY: -570,
     stun: 0.68,
+    damage: 22,
     heavy: true,
     callout: 'SHORYU!',
     cooldown: 0.22,
@@ -160,6 +171,7 @@ export const ATTACK_SPECS: Record<AttackKind, AttackSpec> = {
     knockX: 560,
     knockY: -270,
     stun: 0.6,
+    damage: 24,
     heavy: true,
     callout: 'WHAM!',
     cooldown: 0.18,
@@ -173,6 +185,7 @@ export const ATTACK_SPECS: Record<AttackKind, AttackSpec> = {
     knockX: 440,
     knockY: -320,
     stun: 0.56,
+    damage: 18,
     heavy: false,
     callout: 'SWEEP!',
     cooldown: 0.18,
