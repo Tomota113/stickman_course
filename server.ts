@@ -1,0 +1,326 @@
+import express from 'express';
+import http from 'http';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { WebSocketServer, WebSocket } from 'ws';
+import type {
+  ClientWSMessage,
+  LobbyPlayer,
+  RoomStatePayload,
+  ServerWSMessage,
+  TrackId,
+} from './src/game/types';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+interface ClientConnection {
+  id: string;
+  ws: WebSocket;
+  roomCode: string | null;
+}
+
+interface GameRoom {
+  code: string;
+  trackId: TrackId;
+  fillWithBots: boolean;
+  status: 'waiting' | 'racing' | 'finished';
+  hostId: string;
+  players: Map<string, LobbyPlayer>;
+  createdAt: number;
+}
+
+const rooms = new Map<string, GameRoom>();
+const clients = new Map<string, ClientConnection>();
+
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateRoomCode(): string {
+  for (let attempt = 0; attempt < 40; attempt++) {
+    let code = '';
+    for (let i = 0; i < 4; i++) {
+      code += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
+    }
+    if (!rooms.has(code)) return code;
+  }
+  return `S${Date.now().toString(36).slice(-3).toUpperCase()}`;
+}
+
+function generateClientId(): string {
+  return `p_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function serializeRoom(room: GameRoom): RoomStatePayload {
+  return {
+    code: room.code,
+    trackId: room.trackId,
+    fillWithBots: room.fillWithBots,
+    status: room.status,
+    hostId: room.hostId,
+    players: Array.from(room.players.values()),
+  };
+}
+
+function sendMsg(ws: WebSocket, msg: ServerWSMessage): void {
+  if (ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(msg));
+  }
+}
+
+function broadcastRoom(room: GameRoom, msg: ServerWSMessage, excludeId?: string): void {
+  const payload = JSON.stringify(msg);
+  for (const playerId of room.players.keys()) {
+    if (excludeId && playerId === excludeId) continue;
+    const client = clients.get(playerId);
+    if (client && client.ws.readyState === WebSocket.OPEN) {
+      client.ws.send(payload);
+    }
+  }
+}
+
+function removeClientFromRoom(client: ClientConnection): void {
+  if (!client.roomCode) return;
+  const room = rooms.get(client.roomCode);
+  client.roomCode = null;
+  if (!room) return;
+
+  room.players.delete(client.id);
+  if (room.players.size === 0) {
+    rooms.delete(room.code);
+    return;
+  }
+
+  if (room.hostId === client.id) {
+    const nextHost = room.players.values().next().value;
+    if (nextHost) {
+      room.hostId = nextHost.id;
+      nextHost.isHost = true;
+    }
+  }
+
+  broadcastRoom(room, { type: 'room:updated', room: serializeRoom(room) });
+}
+
+function pickFreeColor(room: GameRoom, preferred: number): number {
+  const used = new Set(Array.from(room.players.values()).map((p) => p.colorIndex));
+  if (!used.has(preferred)) return preferred;
+  for (let i = 0; i < 5; i++) {
+    if (!used.has(i)) return i;
+  }
+  return preferred % 5;
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json());
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, rooms: rooms.size, players: clients.size });
+  });
+
+  app.get('/api/rooms', (_req, res) => {
+    const publicRooms = Array.from(rooms.values())
+      .filter((r) => r.status === 'waiting' && r.players.size < 4)
+      .map((r) => ({
+        code: r.code,
+        trackId: r.trackId,
+        playerCount: r.players.size,
+        maxPlayers: 4,
+      }));
+    res.json({ rooms: publicRooms });
+  });
+
+  const server = http.createServer(app);
+
+  // Attach WebSocket server on /ws so Vite HMR/dev requests are untouched
+  const wss = new WebSocketServer({ server, path: '/ws' });
+
+  wss.on('connection', (ws) => {
+    const clientId = generateClientId();
+    const client: ClientConnection = { id: clientId, ws, roomCode: null };
+    clients.set(clientId, client);
+
+    sendMsg(ws, { type: 'connected', clientId });
+
+    ws.on('message', (raw) => {
+      let msg: ClientWSMessage;
+      try {
+        msg = JSON.parse(String(raw)) as ClientWSMessage;
+      } catch {
+        return;
+      }
+
+      if (msg.type === 'room:create') {
+        removeClientFromRoom(client);
+        const code = generateRoomCode();
+        const cleanName = (msg.name || 'Stickman').trim().slice(0, 16) || 'Stickman';
+        const room: GameRoom = {
+          code,
+          trackId: msg.trackId || 'cahier',
+          fillWithBots: true,
+          status: 'waiting',
+          hostId: clientId,
+          players: new Map(),
+          createdAt: Date.now(),
+        };
+        room.players.set(clientId, {
+          id: clientId,
+          name: cleanName,
+          colorIndex: Math.max(0, Math.min(4, msg.colorIndex || 0)),
+          ready: true,
+          isHost: true,
+        });
+        rooms.set(code, room);
+        client.roomCode = code;
+        sendMsg(ws, { type: 'room:updated', room: serializeRoom(room) });
+        return;
+      }
+
+      if (msg.type === 'room:join') {
+        const code = (msg.code || '').trim().toUpperCase();
+        const room = rooms.get(code);
+        if (!room) {
+          sendMsg(ws, { type: 'room:error', message: `Salon "${code}" introuvable.` });
+          return;
+        }
+        if (room.players.size >= 4) {
+          sendMsg(ws, { type: 'room:error', message: 'Ce salon est complet (4/4).' });
+          return;
+        }
+        if (room.status === 'racing') {
+          sendMsg(ws, { type: 'room:error', message: 'Une course est déjà en cours dans ce salon.' });
+          return;
+        }
+
+        removeClientFromRoom(client);
+        const cleanName = (msg.name || 'Coureur').trim().slice(0, 16) || 'Coureur';
+        room.players.set(clientId, {
+          id: clientId,
+          name: cleanName,
+          colorIndex: pickFreeColor(room, Math.max(0, Math.min(4, msg.colorIndex || 1))),
+          ready: false,
+          isHost: false,
+        });
+        client.roomCode = code;
+        broadcastRoom(room, { type: 'room:updated', room: serializeRoom(room) });
+        return;
+      }
+
+      if (msg.type === 'room:leave') {
+        removeClientFromRoom(client);
+        sendMsg(ws, { type: 'room:left' });
+        return;
+      }
+
+      if (!client.roomCode) return;
+      const room = rooms.get(client.roomCode);
+      if (!room) return;
+
+      if (msg.type === 'room:config') {
+        if (room.hostId === clientId) {
+          if (msg.trackId) room.trackId = msg.trackId;
+          if (typeof msg.fillWithBots === 'boolean') room.fillWithBots = msg.fillWithBots;
+        }
+        if (typeof msg.colorIndex === 'number') {
+          const me = room.players.get(clientId);
+          if (me) me.colorIndex = Math.max(0, Math.min(4, msg.colorIndex));
+        }
+        broadcastRoom(room, { type: 'room:updated', room: serializeRoom(room) });
+        return;
+      }
+
+      if (msg.type === 'room:ready') {
+        const me = room.players.get(clientId);
+        if (me) {
+          me.ready = Boolean(msg.ready);
+          broadcastRoom(room, { type: 'room:updated', room: serializeRoom(room) });
+        }
+        return;
+      }
+
+      if (msg.type === 'room:start') {
+        if (room.hostId !== clientId) return;
+        room.status = 'racing';
+        broadcastRoom(room, {
+          type: 'race:started',
+          room: serializeRoom(room),
+          startTimestamp: Date.now() + 200,
+        });
+        return;
+      }
+
+      if (msg.type === 'race:state') {
+        broadcastRoom(room, { type: 'race:remote_state', fromId: clientId, state: msg.state }, clientId);
+        return;
+      }
+
+      if (msg.type === 'race:hit') {
+        broadcastRoom(
+          room,
+          {
+            type: 'race:hit',
+            targetId: msg.targetId,
+            attackerId: msg.attackerId,
+            vx: msg.vx,
+            vy: msg.vy,
+            stun: msg.stun,
+            heavy: msg.heavy,
+            callout: msg.callout,
+          },
+          clientId,
+        );
+        return;
+      }
+
+      if (msg.type === 'race:trap_spawn') {
+        broadcastRoom(room, { type: 'race:trap_spawn', trap: msg.trap }, clientId);
+        return;
+      }
+
+      if (msg.type === 'race:trap_trigger') {
+        broadcastRoom(
+          room,
+          { type: 'race:trap_trigger', trapId: msg.trapId, victimId: msg.victimId },
+          clientId,
+        );
+        return;
+      }
+
+      if (msg.type === 'race:finish') {
+        room.status = 'waiting';
+        broadcastRoom(room, {
+          type: 'race:player_finished',
+          playerId: clientId,
+          finishTime: msg.finishTime,
+        });
+      }
+    });
+
+    ws.on('close', () => {
+      removeClientFromRoom(client);
+      clients.delete(clientId);
+    });
+  });
+
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  const PORT = Number(process.env.PORT) || 3000;
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`Stick Rush server running on http://localhost:${PORT}`);
+  });
+}
+
+startServer();

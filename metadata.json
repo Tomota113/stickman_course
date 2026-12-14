@@ -1,0 +1,6 @@
+{
+  "name": "Stick Rush",
+  "description": "Course parkour et combat stickman multijoueur au style animation Flash et Flipnote, avec coups spéciaux, esquives et pièges à lancer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
