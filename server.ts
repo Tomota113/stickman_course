@@ -3,13 +3,18 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
+import { DEFAULT_MATCH_MODIFIERS } from './src/game/constants.ts';
 import type {
   ClientWSMessage,
   LobbyPlayer,
+  MatchModifiers,
+  MatchType,
   RoomStatePayload,
   ServerWSMessage,
   TrackId,
-} from './src/game/types';
+  WeatherKind,
+  WorldTheme,
+} from './src/game/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -22,12 +27,16 @@ interface ClientConnection {
 
 interface GameRoom {
   code: string;
-  matchType: 'race' | 'arena';
+  matchType: MatchType;
   trackId: TrackId;
+  worldTheme: WorldTheme;
+  weather: WeatherKind;
+  modifiers: MatchModifiers;
   fillWithBots: boolean;
   status: 'waiting' | 'racing' | 'finished';
   hostId: string;
   players: Map<string, LobbyPlayer>;
+  rematchVotes: Set<string>;
   createdAt: number;
 }
 
@@ -56,10 +65,14 @@ function serializeRoom(room: GameRoom): RoomStatePayload {
     code: room.code,
     matchType: room.matchType,
     trackId: room.trackId,
+    worldTheme: room.worldTheme,
+    weather: room.weather,
+    modifiers: room.modifiers,
     fillWithBots: room.fillWithBots,
     status: room.status,
     hostId: room.hostId,
     players: Array.from(room.players.values()),
+    rematchVotes: Array.from(room.rematchVotes),
   };
 }
 
@@ -87,6 +100,7 @@ function removeClientFromRoom(client: ClientConnection): void {
   if (!room) return;
 
   room.players.delete(client.id);
+  room.rematchVotes.delete(client.id);
   if (room.players.size === 0) {
     rooms.delete(room.code);
     return;
@@ -135,8 +149,16 @@ async function startServer() {
 
   const server = http.createServer(app);
 
-  // Attach WebSocket server on /ws so Vite HMR/dev requests are untouched
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  // Attach WebSocket server in noServer mode so non-/ws upgrades (e.g. Vite HMR) are never aborted
+  const wss = new WebSocketServer({ noServer: true });
+  server.on('upgrade', (request, socket, head) => {
+    const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
+    if (pathname === '/ws') {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+    }
+  });
 
   wss.on('connection', (ws) => {
     const clientId = generateClientId();
@@ -157,15 +179,26 @@ async function startServer() {
         removeClientFromRoom(client);
         const code = generateRoomCode();
         const cleanName = (msg.name || 'Stickman').trim().slice(0, 16) || 'Stickman';
-        const matchType = msg.matchType === 'arena' ? 'arena' : 'race';
+        const allowedTypes: MatchType[] = ['race', 'arena', 'vector', 'survival', 'raid'];
+        const matchType: MatchType = allowedTypes.includes(msg.matchType) ? msg.matchType : 'race';
+        const defaultTrack: TrackId =
+          matchType === 'arena' || matchType === 'survival' || matchType === 'raid'
+            ? 'arene_cahier'
+            : matchType === 'vector'
+              ? 'vector_rooftops'
+              : 'cahier';
         const room: GameRoom = {
           code,
           matchType,
-          trackId: msg.trackId ?? (matchType === 'arena' ? 'arene_cahier' : 'cahier'),
+          trackId: msg.trackId ?? defaultTrack,
+          worldTheme: msg.worldTheme ?? 'classic',
+          weather: msg.weather ?? 'clear',
+          modifiers: { ...DEFAULT_MATCH_MODIFIERS, ...(msg.modifiers ?? {}) },
           fillWithBots: true,
           status: 'waiting',
           hostId: clientId,
           players: new Map(),
+          rematchVotes: new Set(),
           createdAt: Date.now(),
         };
         room.players.set(clientId, {
@@ -223,8 +256,16 @@ async function startServer() {
 
       if (msg.type === 'room:config') {
         if (room.hostId === clientId) {
-          if (msg.matchType) room.matchType = msg.matchType;
+          const allowedTypes: MatchType[] = ['race', 'arena', 'vector', 'survival', 'raid'];
+          if (msg.matchType && allowedTypes.includes(msg.matchType)) {
+            room.matchType = msg.matchType;
+          }
           if (msg.trackId) room.trackId = msg.trackId;
+          if (msg.worldTheme) room.worldTheme = msg.worldTheme;
+          if (msg.weather) room.weather = msg.weather;
+          if (msg.modifiers) {
+            room.modifiers = { ...room.modifiers, ...msg.modifiers };
+          }
           if (typeof msg.fillWithBots === 'boolean') room.fillWithBots = msg.fillWithBots;
         }
         if (typeof msg.colorIndex === 'number') {
@@ -232,6 +273,24 @@ async function startServer() {
           if (me) me.colorIndex = Math.max(0, Math.min(4, msg.colorIndex));
         }
         broadcastRoom(room, { type: 'room:updated', room: serializeRoom(room) });
+        return;
+      }
+
+      if (msg.type === 'room:chat') {
+        const sender = room.players.get(clientId);
+        const cleanText = String(msg.text || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 60);
+        if (sender && cleanText) {
+          broadcastRoom(room, {
+            type: 'room:chat',
+            message: {
+              id: `chat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              senderId: clientId,
+              senderName: sender.name,
+              text: cleanText,
+              timestamp: Date.now(),
+            },
+          });
+        }
         return;
       }
 
@@ -247,6 +306,7 @@ async function startServer() {
       if (msg.type === 'room:start') {
         if (room.hostId !== clientId) return;
         room.status = 'racing';
+        room.rematchVotes.clear();
         broadcastRoom(room, {
           type: 'race:started',
           room: serializeRoom(room),
@@ -293,6 +353,27 @@ async function startServer() {
         return;
       }
 
+      if (msg.type === 'race:emote') {
+        broadcastRoom(room, { type: 'race:emote', fromId: clientId, emoteId: msg.emoteId });
+        return;
+      }
+
+      if (msg.type === 'race:rematch_vote') {
+        room.rematchVotes.add(clientId);
+        const votes = Array.from(room.rematchVotes);
+        broadcastRoom(room, { type: 'race:rematch_updated', votes, totalPlayers: room.players.size });
+        if (votes.length >= room.players.size && room.players.size > 0) {
+          room.rematchVotes.clear();
+          room.status = 'racing';
+          broadcastRoom(room, {
+            type: 'race:started',
+            room: serializeRoom(room),
+            startTimestamp: Date.now() + 250,
+          });
+        }
+        return;
+      }
+
       if (msg.type === 'race:finish') {
         room.status = 'waiting';
         broadcastRoom(room, {
@@ -312,7 +393,10 @@ async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

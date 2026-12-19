@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="96" fill="#F5F1E8"/>
+  <!-- Subtle notebook grid -->
+  <path d="M0 128H512M0 256H512M0 384H512M128 0V512M256 0V512M384 0V512" stroke="#141418" stroke-opacity="0.08" stroke-width="4"/>
+  <!-- Action crimson slash ribbon -->
+  <path d="M88 370L424 316L408 372L100 412Z" fill="#E11D48"/>
+  <!-- Flowing crimson ninja scarf -->
+  <path d="M254 176C205 162 152 178 106 206" stroke="#E11D48" stroke-width="22" stroke-linecap="round"/>
+  <path d="M248 188C198 186 154 206 122 232" stroke="#E11D48" stroke-opacity="0.82" stroke-width="14" stroke-linecap="round"/>
+  <!-- Bold Stickman runner -->
+  <circle cx="288" cy="144" r="42" fill="#141418"/>
+  <!-- Headband & focused anime eye -->
+  <path d="M248 130Q288 122 328 132" stroke="#E11D48" stroke-width="14" stroke-linecap="round"/>
+  <path d="M298 144L316 149" stroke="#FAF7F0" stroke-width="9" stroke-linecap="round"/>
+  <!-- Curved athletic spine -->
+  <path d="M276 188Q258 240 232 286" stroke="#141418" stroke-width="26" stroke-linecap="round"/>
+  <!-- Front punching arm -->
+  <path d="M268 206L334 228L392 192" stroke="#141418" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="396" cy="190" r="15" fill="#141418"/>
+  <!-- Rear arm -->
+  <path d="M264 210L208 242L166 218" stroke="#141418" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Front striding leg -->
+  <path d="M234 286L318 308L364 388" stroke="#141418" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Rear driving leg -->
+  <path d="M234 286L172 342L126 370" stroke="#141418" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Impact spark -->
+  <path d="M402 126L416 154L448 158L422 178L428 210L402 192L374 206L384 176L362 154L392 152Z" fill="#F59E0B" stroke="#141418" stroke-width="6" stroke-linejoin="round"/>
+</svg>

@@ -1,11 +1,16 @@
 import type {
   ActiveTrap,
   ClientWSMessage,
+  EmoteId,
+  MatchModifiers,
   MatchType,
   NetworkRacerSync,
+  RoomChatMessage,
   RoomStatePayload,
   ServerWSMessage,
   TrackId,
+  WeatherKind,
+  WorldTheme,
 } from './types';
 
 export interface MultiplayerHandlers {
@@ -14,6 +19,7 @@ export interface MultiplayerHandlers {
   onRoomUpdated?: (room: RoomStatePayload) => void;
   onRoomLeft?: () => void;
   onRoomError?: (message: string) => void;
+  onRoomChat?: (message: RoomChatMessage) => void;
   onRaceStarted?: (room: RoomStatePayload, startTimestamp: number) => void;
   onRemoteState?: (fromId: string, state: NetworkRacerSync) => void;
   onHit?: (payload: {
@@ -29,6 +35,8 @@ export interface MultiplayerHandlers {
   onTrapSpawn?: (trap: ActiveTrap) => void;
   onTrapTrigger?: (trapId: string, victimId: string) => void;
   onPlayerFinished?: (playerId: string, finishTime: number) => void;
+  onRemoteEmote?: (playerId: string, emoteId: EmoteId) => void;
+  onRematchUpdated?: (votes: string[]) => void;
 }
 
 export class MultiplayerClient {
@@ -76,6 +84,9 @@ export class MultiplayerClient {
           case 'room:error':
             this.handlers.onRoomError?.(msg.message);
             break;
+          case 'room:chat':
+            this.handlers.onRoomChat?.(msg.message);
+            break;
           case 'race:started':
             this.handlers.onRaceStarted?.(msg.room, msg.startTimestamp);
             break;
@@ -93,6 +104,12 @@ export class MultiplayerClient {
             break;
           case 'race:player_finished':
             this.handlers.onPlayerFinished?.(msg.playerId, msg.finishTime);
+            break;
+          case 'race:emote':
+            this.handlers.onRemoteEmote?.(msg.fromId, msg.emoteId);
+            break;
+          case 'race:rematch_updated':
+            this.handlers.onRematchUpdated?.(msg.votes);
             break;
         }
       };
@@ -135,8 +152,23 @@ export class MultiplayerClient {
     }
   }
 
-  public createRoom(name: string, colorIndex: number, matchType: MatchType, trackId: TrackId): void {
-    this.send({ type: 'room:create', name, colorIndex, matchType, trackId });
+  public createRoom(
+    name: string,
+    colorIndex: number,
+    matchType: MatchType,
+    trackId: TrackId,
+    opts?: { worldTheme?: WorldTheme; weather?: WeatherKind; modifiers?: MatchModifiers },
+  ): void {
+    this.send({
+      type: 'room:create',
+      name,
+      colorIndex,
+      matchType,
+      trackId,
+      worldTheme: opts?.worldTheme,
+      weather: opts?.weather,
+      modifiers: opts?.modifiers,
+    });
   }
 
   public joinRoom(code: string, name: string, colorIndex: number): void {
@@ -147,8 +179,28 @@ export class MultiplayerClient {
     this.send({ type: 'room:leave' });
   }
 
-  public updateConfig(cfg: { matchType?: MatchType; trackId?: TrackId; fillWithBots?: boolean; colorIndex?: number }): void {
+  public updateConfig(cfg: {
+    matchType?: MatchType;
+    trackId?: TrackId;
+    worldTheme?: WorldTheme;
+    weather?: WeatherKind;
+    modifiers?: MatchModifiers;
+    fillWithBots?: boolean;
+    colorIndex?: number;
+  }): void {
     this.send({ type: 'room:config', ...cfg });
+  }
+
+  public sendChat(text: string): void {
+    this.send({ type: 'room:chat', text });
+  }
+
+  public sendEmote(emoteId: EmoteId): void {
+    this.send({ type: 'race:emote', emoteId });
+  }
+
+  public sendRematchVote(): void {
+    this.send({ type: 'race:rematch_vote' });
   }
 
   public setReady(ready: boolean): void {
